@@ -11,9 +11,10 @@
   var state = {
     cfg: null, watch: null, quotes: {}, market: 'TW', symbol: null, tf: '1D', data: null,
     ind: { ma5: true, ma20: true, ma60: true, bb: false },
-    schemeManual: false, schemeValue: 'us', custom: [], btFeesDirty: false, loadSeq: 0
+    schemeManual: false, schemeValue: 'us', btFeesDirty: false, loadSeq: 0, auto: 30, tickBusy: false, lastUpdate: null
   };
-  try { state.custom = JSON.parse(localStorage.getItem('mw_custom') || '[]'); } catch (e) { state.custom = []; }
+  try { var sa = localStorage.getItem('mw_auto'); if (sa !== null) state.auto = parseInt(sa, 10) || 0; else state.auto = null; } catch (e) { state.auto = null; }
+  var DRAW = null;
 
   /* ---------- 小工具 ---------- */
   function el(tag, cls, text) {
@@ -185,7 +186,10 @@
   function seriesFromMap(times, map) {
     return times.map(function (t) { return map.has(t) ? { time: t, value: map.get(t) } : { time: t }; });
   }
-  function renderChart(d) {
+  function renderChart(d, opts) {
+    opts = opts || {};
+    var saved = null, oldBars = null;
+    if (opts.preserve && state.data) { saved = C.main.timeScale().getVisibleLogicalRange(); oldBars = state.data.bars; }
     state.data = d;
     var cl = colorsFor(d.market), p = precOf(d.last.close);
     state.prec = p;
@@ -229,8 +233,20 @@
     };
     C.macd.timeScale().applyOptions({ timeVisible: d.timeframe === '1H' });
     var n = times.length, show = { '1H': 240, '1D': 150, '1W': 120, '1M': 60 }[d.timeframe] || n;
-    C.main.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - show), to: n + 5 });
+    if (saved && oldBars) {
+      // 自動更新 / 色彩切換：還原使用者的縮放與捲動位置，不重設視窗
+      var oldN = oldBars.length, width = saved.to - saved.from, from, to;
+      if (saved.to >= oldN - 1) { to = (n - 1) + (saved.to - (oldN - 1)); from = to - width; }  // 停在最右側 → 跟著新 K 線
+      else {
+        var fi = idxMap.get(oldBars[Math.max(0, Math.min(oldN - 1, Math.round(saved.from)))].time);
+        if (fi === undefined) { from = saved.from; to = saved.to; } else { from = fi + (saved.from - Math.round(saved.from)); to = from + width; }
+      }
+      C.main.timeScale().setVisibleLogicalRange({ from: from, to: to });
+    } else {
+      C.main.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - show), to: n + 5 });
+    }
     updateLegend(null);
+    if (DRAW) DRAW.redraw();
   }
   function applyIndVisibility() {
     ['ma5', 'ma20', 'ma60'].forEach(function (k) { S[k].applyOptions({ visible: !!state.ind[k] }); });
@@ -259,24 +275,71 @@
       chips.appendChild(el('span', 'muted', '（K 線 ' + tlabel(d.alert_scan_time) + '）'));
     }
     var sb = $('#scheme-btn'); sb.textContent = effScheme(d.market) === 'tw' ? '紅漲綠跌' : '綠漲紅跌';
+    renderLiveInfo(d);
+  }
+  function taipeiClock() {
+    return new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(new Date());
+  }
+  function renderLiveInfo(d) {
+    var lv = d.live, tag = $('#live-tag');
+    var src = lv && lv.ok ? lv.source : 'yfinance';
+    var label = lv && lv.ok ? lv.source_label : 'yfinance';
+    tag.className = 'live-tag ' + src;
+    tag.textContent = '來源：' + label + (lv && lv.ok && lv.merged ? '・已合併至最新 K' : '');
+    var tip = [];
+    if (lv && lv.attempts) lv.attempts.forEach(function (a) { tip.push((a.ok ? '✓ ' : '✗ ') + a.source + (a.reason ? '：' + a.reason : '')); });
+    if (lv && lv.error) tip.push('即時報價失敗：' + lv.error);
+    if (lv && lv.merge_note) tip.push(lv.merge_note);
+    tag.title = tip.join('\n') || ('K 線資料：yfinance（' + d.quality.fetched_at + '）');
+    var at = lv && lv.updated_at ? lv.updated_at : d.quality.fetched_at;
+    state.lastUpdate = at;
+    $('#last-update').textContent = '最後更新：' + at.slice(11, 19) + ' 台北';
+    $('#last-update').title = at;
+  }
+  function updateAutoStatus() {
+    var el2 = $('#auto-status');
+    if (!state.auto) { el2.className = 'auto-status'; el2.textContent = '○ 已關閉'; return; }
+    if (document.hidden) { el2.className = 'auto-status pause'; el2.textContent = '⏸ 背景暫停'; return; }
+    el2.className = 'auto-status on'; el2.textContent = '● 每 ' + state.auto + ' 秒更新';
+  }
+  var autoTimer = null;
+  function applyAuto() {
+    if (autoTimer) { clearInterval(autoTimer); autoTimer = null; }
+    $('#auto-select').value = String(state.auto || 0);
+    if (state.auto > 0) autoTimer = setInterval(function () { if (!document.hidden) liveTick(); }, state.auto * 1000);
+    updateAutoStatus();
+  }
+  // 自動更新：只重抓目前標的（含即時價）與目前市場清單報價；用 setData + 還原 range，不重設圖表視窗
+  function liveTick() {
+    if (!state.symbol || state.tickBusy) return Promise.resolve();
+    state.tickBusy = true;
+    var sym = state.symbol, tf = state.tf, seq = state.loadSeq;
+    var p = api('/api/ohlcv?symbol=' + encodeURIComponent(sym) + '&tf=' + tf + '&live=true').then(function (d) {
+      if (seq !== state.loadSeq || sym !== state.symbol || tf !== state.tf) return;
+      renderChart(d, { preserve: true }); renderHeader(d);
+    }).catch(function (e) {
+      $('#last-update').textContent = '更新失敗：' + e.message;
+    }).then(function () { state.tickBusy = false; });
+    loadQuotes(state.market);
+    return p;
   }
 
   /* ---------- 載入標的 ---------- */
-  function setMsg(t) { $('#search-msg').textContent = t || ''; }
+  function setMsg(t, ok) { var m = $('#search-msg'); m.textContent = t || ''; m.className = 'search-msg' + (ok ? ' ok' : ''); }
   function loadChart(raw, opts) {
     opts = opts || {};
     var seq = ++state.loadSeq;
     var b = $('#quality-badge'); b.className = 'badge'; b.textContent = '載入中…';
-    var url = '/api/ohlcv?symbol=' + encodeURIComponent(raw) + '&tf=' + state.tf + (opts.refresh ? '&refresh=true' : '');
+    var url = '/api/ohlcv?symbol=' + encodeURIComponent(raw) + '&tf=' + state.tf + '&live=true' + (opts.refresh ? '&refresh=true' : '');
     return api(url).then(function (d) {
       if (seq !== state.loadSeq) return;
       var marketChanged = state.market !== d.market;
       state.symbol = d.symbol; state.market = d.market;
-      setMsg('');
-      if (opts.fromSearch) addCustomIfNew(d);
+      if (!$('#search-msg').classList.contains('ok')) setMsg('');
+      if (DRAW) DRAW.setKey(d.symbol, state.tf);
       renderChart(d); renderHeader(d);
       renderTabs(); renderList();
-      if (marketChanged || opts.fromSearch) loadQuotes(d.market);
+      if (marketChanged) loadQuotes(d.market);
       syncBacktestForm(d);
       return d;
     }).catch(function (e) {
@@ -287,33 +350,27 @@
     });
   }
 
-  /* ---------- 自選清單 ---------- */
+  /* ---------- 自選清單（後端持久化：新增 / 刪除 / 改均價 / 重設） ---------- */
   function marketItems(m) {
-    var items = [];
     var mk = state.watch.markets.filter(function (x) { return x.id === m; })[0];
-    if (mk) mk.items.forEach(function (it) { items.push({ symbol: it.symbol, name: it.name, ref: it.ref_avg_cost, custom: false }); });
-    state.custom.forEach(function (c) { if (c.market === m && !items.some(function (i) { return i.symbol === c.symbol; })) items.push({ symbol: c.symbol, name: c.name, custom: true }); });
-    return items;
-  }
-  function addCustomIfNew(d) {
-    var inWl = state.watch.markets.some(function (m) { return m.items.some(function (i) { return i.symbol === d.symbol; }); });
-    if (inWl || state.custom.some(function (c) { return c.symbol === d.symbol; })) return;
-    state.custom.push({ symbol: d.symbol, name: d.name, market: d.market });
-    try { localStorage.setItem('mw_custom', JSON.stringify(state.custom)); } catch (e) { /* ignore */ }
+    return mk ? mk.items.map(function (it) { return { symbol: it.symbol, name: it.name, ref: it.ref_avg_cost }; }) : [];
   }
   function renderTabs() {
     var box = $('#market-tabs'); box.textContent = '';
     ['US', 'TW', 'CRYPTO'].forEach(function (m) {
-      var b = el('button', m === state.market ? 'active' : '', MARKET_LABEL[m]);
+      var b = el('button', m === state.market ? 'active' : '', MARKET_LABEL[m] + ' ' + marketItems(m).length);
       b.addEventListener('click', function () { state.market = m; renderTabs(); renderList(); loadQuotes(m); });
       box.appendChild(b);
     });
   }
   function renderList() {
     var box = $('#watch-list'); box.textContent = '';
-    marketItems(state.market).forEach(function (it) {
+    var items = marketItems(state.market);
+    if (!items.length) box.appendChild(el('div', 'search-msg muted', '此市場目前沒有自選股，請在上方輸入代號後按「＋ 加入自選」。'));
+    items.forEach(function (it) {
       var q = state.quotes[it.symbol];
       var row = el('div', 'w-row' + (it.symbol === state.symbol ? ' sel' : ''));
+      row.dataset.symbol = it.symbol;
       var left = el('div');
       var s = el('div', 'w-sym'); s.appendChild(el('span', null, it.symbol));
       if (q && q.alerts && q.alerts.length) {
@@ -321,24 +378,26 @@
         q.alerts.slice(0, 3).forEach(function (a) { var x = el('span', 'w-badge ' + a.level, a.label); x.title = a.text; bd.appendChild(x); });
         s.appendChild(bd);
       }
-      if (it.custom) {
-        var del = el('span', 'w-del', '✕'); del.title = '從自訂清單移除';
-        del.addEventListener('click', function (ev) {
-          ev.stopPropagation();
-          state.custom = state.custom.filter(function (c) { return c.symbol !== it.symbol; });
-          try { localStorage.setItem('mw_custom', JSON.stringify(state.custom)); } catch (e) { /* ignore */ }
-          renderList();
-        });
-        s.appendChild(del);
-      }
+      var act = el('span', 'w-actions');
+      var ed = el('span', 'w-act edit', '✎'); ed.title = '設定 / 修改參考均價';
+      ed.addEventListener('click', function (ev) { ev.stopPropagation(); editCost(it); });
+      var del = el('span', 'w-act del', '×'); del.title = '從自選刪除（再按一次確認）';
+      del.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        if (del.classList.contains('confirm')) { removeWatch(it.symbol); return; }
+        del.classList.add('confirm'); del.textContent = '確定刪除？';
+        setTimeout(function () { if (del.isConnected) { del.classList.remove('confirm'); del.textContent = '×'; } }, 3000);
+      });
+      act.appendChild(ed); act.appendChild(del); s.appendChild(act);
       left.appendChild(s);
-      var nm = el('div', 'w-name', (q && q.name) || it.name || ''); left.appendChild(nm);
+      left.appendChild(el('div', 'w-name', (q && q.name) || it.name || ''));
       if (it.ref) left.appendChild(el('div', 'w-cost', '參考均價 ' + it.ref));
       var right = el('div');
       var cl = colorsFor(it.symbol.match(/\.TWO?$/) ? 'TW' : state.market);
       if (q && q.error) { right.appendChild(el('div', 'w-px muted', '無資料')); right.lastChild.title = q.error; }
       else if (q) {
         var pr = el('div', 'w-px', fmt(q.price, precOf(q.price)));
+        pr.title = '來源：' + (q.source_label || 'yfinance') + (q.updated_at ? '・' + q.updated_at.slice(11, 19) + ' 台北' : '') + (q.fallback_reason ? '\n' + q.fallback_reason : '');
         var ch = el('div', 'w-chg', fmtPct(q.change_pct));
         ch.style.color = q.change_pct === null ? '#787b86' : (q.change_pct >= 0 ? cl.up : cl.down);
         right.appendChild(pr); right.appendChild(ch);
@@ -351,14 +410,70 @@
   function loadQuotes(m, refresh) {
     var syms = marketItems(m).map(function (i) { return i.symbol; });
     if (!syms.length) return Promise.resolve();
-    return api('/api/quotes?symbols=' + encodeURIComponent(syms.join(',')) + (refresh ? '&refresh=true' : '')).then(function (r) {
+    return api('/api/quotes?live=true&symbols=' + encodeURIComponent(syms.join(',')) + (refresh ? '&refresh=true' : '')).then(function (r) {
       r.quotes.forEach(function (q, i) { state.quotes[syms[i]] = q; });
       renderList();
-    }).catch(function () { /* 靜默：清單維持載入中 */ });
+    }).catch(function () { /* 靜默：清單維持舊值 */ });
   }
   function loadAllQuotes() {
     var order = [state.market].concat(['TW', 'US', 'CRYPTO'].filter(function (x) { return x !== state.market; }));
     return order.reduce(function (p, m) { return p.then(function () { return loadQuotes(m); }); }, Promise.resolve());
+  }
+  function applyWatch(res, focusSymbol) {
+    state.watch = res.watchlist;
+    renderTabs(); renderList();
+    if (focusSymbol && res.item) {
+      state.market = res.item.market; renderTabs(); renderList();
+      loadQuotes(res.item.market);
+    }
+  }
+  function addWatch() {
+    var sym = $('#search-input').value.trim(), cost = $('#add-cost').value.trim();
+    if (!sym) { setMsg('請先輸入要加入的代號'); return; }
+    var body = { symbol: sym, market: state.market };
+    if (cost !== '') {
+      var f = parseFloat(cost);
+      if (!(f > 0)) { setMsg('參考均價必須是大於 0 的數字'); return; }
+      body.ref_avg_cost = f;
+    }
+    var btn = $('#btn-add'); btn.disabled = true;
+    setMsg('查詢並加入中…', true);
+    api('/api/watchlist/items', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then(function (res) {
+        applyWatch(res, true);
+        setMsg(res.message, res.status !== 'exists');
+        $('#search-input').value = ''; $('#add-cost').value = '';
+        if (res.status !== 'exists' || res.item.symbol !== state.symbol) return loadChart(res.item.symbol);
+      })
+      .catch(function (e) { setMsg(e.message); })
+      .then(function () { btn.disabled = false; });
+  }
+  function removeWatch(symbol) {
+    api('/api/watchlist/items/' + encodeURIComponent(symbol), { method: 'DELETE' })
+      .then(function (res) { delete state.quotes[symbol]; applyWatch(res, false); setMsg(res.message, true); })
+      .catch(function (e) { setMsg(e.message); });
+  }
+  function editCost(it) {
+    var v = window.prompt('設定 ' + it.symbol + ' 的參考均價（留空 = 清除）：', it.ref || '');
+    if (v === null) return;
+    v = v.trim();
+    var body = v === '' ? { ref_avg_cost: null } : { ref_avg_cost: parseFloat(v) };
+    if (v !== '' && !(body.ref_avg_cost > 0)) { setMsg('參考均價必須是大於 0 的數字'); return; }
+    api('/api/watchlist/items/' + encodeURIComponent(it.symbol), { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then(function (res) {
+        applyWatch(res, false); setMsg(res.message, true);
+        if (it.symbol === state.symbol) loadChart(it.symbol);  // 主圖參考均價虛線同步
+      })
+      .catch(function (e) { setMsg(e.message); });
+  }
+  function resetWatch() {
+    if (!window.confirm('確定要重設為預設自選清單嗎？\n你新增 / 刪除 / 修改的自選股與參考均價都會被還原。')) return;
+    api('/api/watchlist/reset', { method: 'POST' }).then(function (res) {
+      state.quotes = {};
+      applyWatch(res, false); setMsg(res.message, true);
+      loadAllQuotes();
+      if (state.data) loadChart(state.symbol);
+    }).catch(function (e) { setMsg(e.message); });
   }
 
   /* ---------- 回測 ---------- */
@@ -485,7 +600,7 @@
         applyIndVisibility(); updateLegend(null);
       });
     });
-    function rerenderScheme() { if (state.data) { renderChart(state.data); renderHeader(state.data); } renderList(); }
+    function rerenderScheme() { if (state.data) { renderChart(state.data, { preserve: true }); renderHeader(state.data); } renderList(); }
     $('#scheme-btn').addEventListener('click', function () {
       var cur = effScheme(state.market);
       state.schemeManual = true; state.schemeValue = cur === 'tw' ? 'us' : 'tw';
@@ -496,7 +611,21 @@
     $('#search-form').addEventListener('submit', function (ev) {
       ev.preventDefault();
       var v = $('#search-input').value.trim(); if (!v) return;
-      loadChart(v, { fromSearch: true }).then(function (d) { if (d) $('#search-input').value = ''; });
+      loadChart(v, { fromSearch: true }).then(function (d) {
+        if (d) { var inList = state.watch.markets.some(function (m) { return m.items.some(function (i) { return i.symbol === d.symbol; }); });
+          setMsg(inList ? '' : d.symbol + ' 尚未加入自選，可按「＋ 加入自選」', true); }
+      });
+    });
+    $('#btn-add').addEventListener('click', addWatch);
+    $('#reset-btn').addEventListener('click', resetWatch);
+    $('#auto-select').addEventListener('change', function () {
+      state.auto = parseInt(this.value, 10) || 0;
+      try { localStorage.setItem('mw_auto', String(state.auto)); } catch (e) { /* ignore */ }
+      applyAuto(); if (state.auto) liveTick();
+    });
+    document.addEventListener('visibilitychange', function () {
+      updateAutoStatus();
+      if (!document.hidden && state.auto > 0) liveTick();  // 切回前景立即補一次
     });
     $$('.main-tabs .tab').forEach(function (b) {
       b.addEventListener('click', function () {
@@ -525,13 +654,19 @@
       $('#bt-rsiw').value = bt.rsi_reversion.rsi_window; $('#bt-os').value = bt.rsi_reversion.oversold; $('#bt-ob').value = bt.rsi_reversion.overbought;
       state.tf = (qs.get('tf') || state.cfg.default_timeframe || '1D').toUpperCase();
       $$('#tf-group button').forEach(function (x) { x.classList.toggle('active', x.dataset.tf === state.tf); });
-      initCharts(); bind(); renderTabs(); renderList();
+      if (state.auto === null) state.auto = (state.cfg.auto_refresh && state.cfg.auto_refresh.default) || 0;
+      initCharts();
+      DRAW = window.MWDraw.create({
+        chart: C.main, series: S.candle, host: $('.pane.main'), toolbar: $('#draw-toolbar'),
+        ctx: function () { return state.data ? { bars: state.data.bars, prec: state.prec, colors: colorsFor(state.data.market) } : null; }
+      });
+      bind(); applyAuto(); renderTabs(); renderList();
       var start = qs.get('symbol') || '2308.TW';
       var ld = loadChart(start);
       loadAllQuotes();
       if (qs.get('view') === 'backtest') { var b = $('.main-tabs .tab[data-view="backtest"]'); b.click(); }
-      setInterval(function () { loadQuotes(state.market); }, 5 * 60 * 1000);
       window.__appReady = ld;
+      window.__mw = { state: state, draw: DRAW, charts: C, series: S, liveTick: liveTick };
     }).catch(function (e) { document.body.insertAdjacentHTML('afterbegin', '<p style="padding:20px;color:#ef5350">初始化失敗：' + e.message + '</p>'); });
   }
   init();

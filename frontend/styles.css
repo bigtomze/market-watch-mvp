@@ -53,7 +53,27 @@ input:focus,select:focus{outline:1px solid var(--accent)}
 .chip.warn{color:#f0b90b;border-color:#f0b90b;background:#f0b90b1a}
 .chip.neutral{color:var(--muted);border-color:var(--border)}
 
-#charts{flex:1;min-height:0;display:flex;flex-direction:column}
+#chart-area{flex:1;min-height:0;display:flex}
+#charts{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column}
+#draw-toolbar{flex:none;width:44px;background:var(--panel);border-right:1px solid var(--border);display:flex;flex-direction:column;align-items:center;gap:4px;padding:8px 0;z-index:5}
+.dt-btn{width:34px;height:34px;padding:0;display:flex;align-items:center;justify-content:center;border:1px solid transparent;background:transparent;color:#b2b5be;border-radius:5px;position:relative}
+.dt-btn:hover{background:#2a2e39;color:#fff}
+.dt-btn.active{background:#2962ff33;border-color:var(--accent);color:#fff}
+.dt-btn::after{content:attr(data-tip);position:absolute;left:42px;top:50%;transform:translateY(-50%);background:#363a45;color:#fff;padding:3px 8px;border-radius:4px;white-space:nowrap;font-size:12px;opacity:0;pointer-events:none;transition:opacity .12s;z-index:50}
+.dt-btn:hover::after{opacity:1}
+.dt-sep{width:26px;height:1px;background:var(--border);margin:4px 0}
+#draw-canvas{position:absolute;inset:0;width:100%;height:100%;z-index:2;pointer-events:none}
+.auto-group{margin-left:auto;gap:8px}
+.auto-label{color:var(--muted);font-size:12px}
+.auto-group select{width:auto;padding:2px 6px}
+.auto-status{font-size:12px;color:var(--muted)}
+.auto-status.on{color:#26a69a}
+.auto-status.pause{color:#f0b90b}
+.last-update{font-size:12px;color:#b2b5be;font-variant-numeric:tabular-nums}
+.live-tag{font-size:11px;padding:1px 8px;border-radius:10px;border:1px solid var(--border);color:var(--muted);cursor:help}
+.live-tag.binance{color:#f0b90b;border-color:#f0b90b88}
+.live-tag.twstock_realtime{color:#26a69a;border-color:#26a69a88}
+.live-tag.yfinance{color:#7e9cff;border-color:#7e9cff88}
 .pane{position:relative;border-bottom:1px solid var(--border);min-height:0}
 .pane.main{flex:1 1 0;min-height:160px}
 .pane.sub{flex:none;height:92px}
@@ -70,8 +90,21 @@ input:focus,select:focus{outline:1px solid var(--accent)}
 .market-tabs{display:flex;border-bottom:1px solid var(--border)}
 .market-tabs button{flex:1;border:0;border-radius:0;background:transparent;padding:8px 0;border-bottom:2px solid transparent;color:var(--muted)}
 .market-tabs button.active{color:#fff;border-bottom-color:var(--accent);background:transparent}
-#search-form{display:flex;gap:4px;padding:8px}
-#search-form button{flex:none}
+#search-form{display:flex;flex-direction:column;gap:6px;padding:8px}
+.sf-btns{display:flex;gap:6px}
+.sf-btns button{flex:1}
+.sf-btns button.add{background:#2962ff;border-color:#2962ff;color:#fff;font-weight:600}
+.sf-btns button.add:hover{background:#1e4fd6}
+.search-msg.ok{color:#26a69a}
+.sidebar-foot{padding:6px 8px;border-top:1px solid var(--border);display:flex}
+.sidebar-foot button{flex:1;color:var(--muted);font-size:12px}
+.sidebar-foot button:hover{color:#fff}
+.w-actions{display:none;gap:6px;margin-left:auto}
+.w-row:hover .w-actions{display:inline-flex}
+.w-act{color:var(--muted);font-size:12px;padding:0 3px;border-radius:3px;line-height:16px}
+.w-act:hover{color:#fff;background:#363a45}
+.w-act.del:hover{color:#ef5350}
+.w-act.confirm{display:inline;color:#fff;background:#ef5350;padding:0 6px}
 .search-msg{padding:0 8px;font-size:12px;color:var(--down);min-height:0}
 .search-msg:empty{display:none;}
 .search-msg{padding-bottom:6px}
@@ -87,8 +120,6 @@ input:focus,select:focus{outline:1px solid var(--accent)}
 .w-badge{font-size:10px;padding:0 5px;border-radius:8px;border:1px solid;line-height:15px}
 .w-badge.bull{color:var(--up);border-color:var(--up)} .w-badge.bear{color:var(--down);border-color:var(--down)} .w-badge.warn{color:#f0b90b;border-color:#f0b90b}
 .w-cost{font-size:10px;color:#f0b90b}
-.w-del{color:var(--muted);margin-left:2px;font-size:11px}
-.w-del:hover{color:#fff}
 .sk{color:var(--muted)}
 
 #footer{flex:none;padding:5px 12px;border-top:1px solid var(--border);color:var(--muted);font-size:11px;background:var(--panel)}

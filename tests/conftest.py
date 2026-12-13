@@ -26,9 +26,17 @@ def synthetic():
 
 
 @pytest.fixture(autouse=True)
-def _clear_cache():
-    from backend import data_service
+def _clear_cache(tmp_path, monkeypatch):
+    """每個測試都用 tmp_path 內的自選清單副本，且清空所有快取，絕不汙染正式 config/watchlist.json。"""
+    import shutil
 
+    from backend import config, data_service, realtime_service
+
+    wl = tmp_path / "watchlist.json"
+    shutil.copyfile(config.DEFAULT_WATCHLIST_PATH, wl)
+    monkeypatch.setattr(config, "WATCHLIST_PATH", wl)
     data_service.clear_cache()
+    realtime_service.clear_cache()
     yield
     data_service.clear_cache()
+    realtime_service.clear_cache()

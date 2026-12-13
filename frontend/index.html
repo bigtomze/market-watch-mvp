@@ -42,6 +42,15 @@
       <label class="auto-scheme"><input type="checkbox" id="scheme-auto" checked>依市場自動</label>
       <button id="refresh-btn" title="強制重新抓取（略過快取）">⟳ 重新整理</button>
     </div>
+    <div class="group auto-group">
+      <label class="auto-label" for="auto-select">自動更新</label>
+      <select id="auto-select" title="自動更新頻率（頁面在背景時會暫停）">
+        <option value="0">關閉</option><option value="15">15 秒</option><option value="30">30 秒</option><option value="60">60 秒</option>
+      </select>
+      <span id="auto-status" class="auto-status">○ 已關閉</span>
+      <span id="last-update" class="last-update">最後更新：--:--:-- 台北</span>
+      <span id="live-tag" class="live-tag" title="">來源：--</span>
+    </div>
   </div>
 </header>
 
@@ -49,11 +58,14 @@
   <main id="content">
     <section id="view-chart" class="view">
       <div id="alert-bar"><span class="alert-title">異常警示</span><span id="alert-chips"><span class="muted">載入中…</span></span></div>
+      <div id="chart-area">
+      <div id="draw-toolbar" aria-label="畫圖工具"></div>
       <div id="charts">
         <div class="pane main"><div id="legend"></div><div id="chart-main" class="chart"></div></div>
         <div class="pane sub"><div class="pane-title" id="vol-title">成交量</div><div id="chart-vol" class="chart"></div></div>
         <div class="pane sub"><div class="pane-title">RSI(14)</div><div id="chart-rsi" class="chart"></div></div>
         <div class="pane sub macd"><div class="pane-title">MACD(12, 26, 9) <span class="c-dif">DIF</span> <span class="c-dea">DEA</span></div><div id="chart-macd" class="chart"></div></div>
+      </div>
       </div>
     </section>
 
@@ -108,12 +120,21 @@
 
   <aside id="sidebar">
     <div class="market-tabs" id="market-tabs"></div>
-    <form id="search-form"><input id="search-input" placeholder="輸入代號：2330、AAPL、BTC-USD" autocomplete="off"><button>查詢</button></form>
+    <form id="search-form" autocomplete="off">
+      <input id="search-input" placeholder="代號：2330、AAPL、BTC-USD">
+      <input id="add-cost" type="number" step="any" min="0" placeholder="參考均價（選填）">
+      <div class="sf-btns">
+        <button type="submit" id="btn-search" title="只查看圖表，不加入自選">🔍 查詢</button>
+        <button type="button" id="btn-add" class="add" title="加入自選清單（可附參考均價）">＋ 加入自選</button>
+      </div>
+    </form>
     <div id="search-msg" class="search-msg"></div>
     <div id="watch-list"></div>
+    <div class="sidebar-foot"><button type="button" id="reset-btn" title="還原為預設 19 檔自選清單">↺ 重設預設清單</button></div>
   </aside>
 </div>
 <footer id="footer">歷史回測僅供研究參考，不代表未來績效。本站僅提供看盤、技術指標、警示與回測，不提供任何下單功能，亦非投資建議。時間：Asia/Taipei (UTC+8)。</footer>
+<script src="/static/drawings.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

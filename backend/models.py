@@ -23,6 +23,17 @@ class BacktestRequest(BaseModel):
     refresh: bool = False
 
 
+class WatchlistAddRequest(BaseModel):
+    symbol: str = Field(..., min_length=1, max_length=20, description="代號；台股純數字會自動解析 .TW/.TWO")
+    ref_avg_cost: float | None = Field(None, gt=0, description="選填：持股參考均價")
+    market: Literal["TW", "US", "CRYPTO"] | None = Field(None, description="僅供參考；後綴規則優先")
+    name: str | None = Field(None, max_length=60)
+
+
+class WatchlistPatchRequest(BaseModel):
+    ref_avg_cost: float | None = Field(None, gt=0, description="新的參考均價；null 代表清除")
+
+
 class Quality(BaseModel):
     total_bars: int
     dropped_rows: int

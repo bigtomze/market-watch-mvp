@@ -90,5 +90,22 @@
     }
   },
   "cache_ttl_seconds": 300,
-  "disclaimer": "歷史回測僅供研究參考，不代表未來績效"
+  "disclaimer": "歷史回測僅供研究參考，不代表未來績效",
+  "realtime": {
+    "ttl_seconds": 12,
+    "binance_base": "https://api.binance.com",
+    "binance_timeout": 3.0,
+    "twstock_timeout": 4.0,
+    "failure_cooldown_seconds": 60,
+    "_說明": "近即時報價：ttl_seconds 為短 TTL 快取秒數；Binance 失敗後冷卻 failure_cooldown_seconds 秒直接走 yfinance"
+  },
+  "auto_refresh": {
+    "options": [
+      0,
+      15,
+      30,
+      60
+    ],
+    "default": 30
+  }
 }

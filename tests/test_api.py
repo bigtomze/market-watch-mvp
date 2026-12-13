@@ -34,6 +34,9 @@ def test_index_html():
     assert r.status_code == 200 and "lightweight-charts" in r.text and "看盤圖表" in r.text
     assert client.get("/static/app.js").status_code == 200
     assert client.get("/static/styles.css").status_code == 200
+    assert client.get("/static/drawings.js").status_code == 200
+    for needle in ["draw-toolbar", "auto-select", "btn-add", "reset-btn", "add-cost", "last-update", "live-tag"]:
+        assert needle in r.text, needle
 
 
 def test_watchlist_three_markets():
@@ -62,7 +65,7 @@ def test_ohlcv_shape(sym, mkt):
     for k in ["ma5", "ma20", "ma60", "bb_upper", "bb_mid", "bb_lower", "vol_ma", "rsi", "macd_dif", "macd_dea", "macd_hist"]:
         assert j["indicators"][k], k
     q = j["quality"]
-    assert set(q) == {"total_bars", "dropped_rows", "filled_rows", "anomalies", "cached", "fetched_at"}
+    assert set(q) == {"total_bars", "dropped_rows", "filled_rows", "anomalies", "cached", "fetched_at", "price_source", "price_updated_at"}
     assert q["fetched_at"].endswith("+08:00")
     assert isinstance(j["alerts"], list)
 
