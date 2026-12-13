@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>三市場看盤｜美股・台股・加密貨幣</title>
+<link rel="stylesheet" href="/static/styles.css">
+<script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
+<script>window.LightweightCharts || document.write('<script src="/static/vendor/lightweight-charts.standalone.production.js"><\/script>');</script>
+</head>
+<body>
+<header id="topbar">
+  <div class="row row1">
+    <div class="brand">◢ 三市場看盤</div>
+    <div class="symbol-block">
+      <span id="sym-code" class="sym-code">--</span>
+      <span id="sym-name" class="sym-name"></span>
+      <span id="sym-price" class="sym-price">--</span>
+      <span id="sym-change" class="sym-change"></span>
+    </div>
+    <span id="quality-badge" class="badge" title="">資料載入中…</span>
+    <nav class="main-tabs">
+      <button class="tab active" data-view="chart">看盤圖表</button>
+      <button class="tab" data-view="backtest">策略回測</button>
+    </nav>
+  </div>
+  <div class="row row2" id="chart-toolbar">
+    <div class="group" id="tf-group">
+      <button data-tf="1H">1H</button>
+      <button data-tf="1D" class="active">1D</button>
+      <button data-tf="1W">1W</button>
+      <button data-tf="1M">1M</button>
+    </div>
+    <div class="group toggles" id="ind-group">
+      <button data-ind="ma5" class="active"><i class="dot c-ma5"></i>MA5</button>
+      <button data-ind="ma20" class="active"><i class="dot c-ma20"></i>MA20</button>
+      <button data-ind="ma60" class="active"><i class="dot c-ma60"></i>MA60</button>
+      <button data-ind="bb"><i class="dot c-bb"></i>BB(20,2)</button>
+    </div>
+    <div class="group">
+      <button id="scheme-btn" title="切換漲跌顏色">綠漲紅跌</button>
+      <label class="auto-scheme"><input type="checkbox" id="scheme-auto" checked>依市場自動</label>
+      <button id="refresh-btn" title="強制重新抓取（略過快取）">⟳ 重新整理</button>
+    </div>
+  </div>
+</header>
+
+<div id="layout">
+  <main id="content">
+    <section id="view-chart" class="view">
+      <div id="alert-bar"><span class="alert-title">異常警示</span><span id="alert-chips"><span class="muted">載入中…</span></span></div>
+      <div id="charts">
+        <div class="pane main"><div id="legend"></div><div id="chart-main" class="chart"></div></div>
+        <div class="pane sub"><div class="pane-title" id="vol-title">成交量</div><div id="chart-vol" class="chart"></div></div>
+        <div class="pane sub"><div class="pane-title">RSI(14)</div><div id="chart-rsi" class="chart"></div></div>
+        <div class="pane sub macd"><div class="pane-title">MACD(12, 26, 9) <span class="c-dif">DIF</span> <span class="c-dea">DEA</span></div><div id="chart-macd" class="chart"></div></div>
+      </div>
+    </section>
+
+    <section id="view-backtest" class="view" hidden>
+      <div id="bt-layout">
+        <form id="bt-form" class="panel" autocomplete="off">
+          <h3>回測設定</h3>
+          <label>標的<input id="bt-symbol" required></label>
+          <label>策略
+            <select id="bt-strategy">
+              <option value="ma_cross">均線交叉</option>
+              <option value="rsi_reversion">RSI 區間反轉</option>
+            </select>
+          </label>
+          <div id="bt-params-ma" class="params">
+            <label>快線 fast_ma<input id="bt-fast" type="number" min="1" value="5"></label>
+            <label>慢線 slow_ma<input id="bt-slow" type="number" min="2" value="20"></label>
+          </div>
+          <div id="bt-params-rsi" class="params" hidden>
+            <label>RSI 週期<input id="bt-rsiw" type="number" min="2" value="14"></label>
+            <label>超賣（買進）<input id="bt-os" type="number" value="30"></label>
+            <label>超買（賣出）<input id="bt-ob" type="number" value="70"></label>
+          </div>
+          <label>回測區間
+            <select id="bt-period"><option value="1y">近 1 年</option><option value="2y" selected>近 2 年</option><option value="3y">近 3 年</option><option value="5y">近 5 年</option></select>
+          </label>
+          <label>初始資金<input id="bt-cash" type="number" min="1" value="100000"></label>
+          <label>單邊手續費率<input id="bt-fees" type="number" step="0.0001" min="0" value="0.001"></label>
+          <label>滑價<input id="bt-slip" type="number" step="0.0001" min="0" value="0.0005"></label>
+          <p class="hint">手續費依市場自動帶入（台股 0.25%、美股 0.1%、加密貨幣 0.1%），可手動調整。訊號收盤後計算並 shift(1)，下一根開盤成交。</p>
+          <button type="submit" id="bt-run" class="primary">執行回測</button>
+        </form>
+        <div id="bt-result">
+          <div id="bt-msg" class="panel muted">設定參數後按「執行回測」。</div>
+          <div id="bt-cards" class="cards" hidden></div>
+          <div class="panel" id="bt-equity-panel" hidden>
+            <div class="panel-title">權益曲線 <span class="legend-inline"><i class="dot" style="background:#2962ff"></i>策略權益 <i class="dot" style="background:#f0b90b"></i>Buy &amp; Hold</span></div>
+            <div id="bt-equity" class="chart"></div>
+          </div>
+          <div class="panel" id="bt-price-panel" hidden>
+            <div class="panel-title">價格與買賣點 <span class="legend-inline"><i class="mk buy">▲</i>買進 <i class="mk sell">▼</i>賣出</span></div>
+            <div id="bt-price" class="chart"></div>
+          </div>
+          <details class="panel" id="bt-trades-panel" hidden>
+            <summary>交易明細（<span id="bt-trade-count">0</span> 筆）</summary>
+            <div class="table-wrap"><table id="bt-trades"></table></div>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <aside id="sidebar">
+    <div class="market-tabs" id="market-tabs"></div>
+    <form id="search-form"><input id="search-input" placeholder="輸入代號：2330、AAPL、BTC-USD" autocomplete="off"><button>查詢</button></form>
+    <div id="search-msg" class="search-msg"></div>
+    <div id="watch-list"></div>
+  </aside>
+</div>
+<footer id="footer">歷史回測僅供研究參考，不代表未來績效。本站僅提供看盤、技術指標、警示與回測，不提供任何下單功能，亦非投資建議。時間：Asia/Taipei (UTC+8)。</footer>
+<script src="/static/app.js"></script>
+</body>
+</html>

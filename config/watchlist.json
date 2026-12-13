@@ -1,0 +1,106 @@
+{
+  "_說明": "預設自選清單。可直接替換內容；ref_avg_cost 為持股參考均價（有設定者，主圖會畫虛線參考均價線）。",
+  "markets": [
+    {
+      "id": "TW",
+      "label": "台股",
+      "currency": "TWD",
+      "items": [
+        {
+          "symbol": "006208.TW",
+          "name": "富邦台50"
+        },
+        {
+          "symbol": "00646.TW",
+          "name": "元大S&P500"
+        },
+        {
+          "symbol": "2330.TW",
+          "name": "台積電"
+        },
+        {
+          "symbol": "2308.TW",
+          "name": "台達電",
+          "ref_avg_cost": 1849
+        },
+        {
+          "symbol": "2368.TW",
+          "name": "金像電",
+          "ref_avg_cost": 1011
+        },
+        {
+          "symbol": "3189.TW",
+          "name": "景碩",
+          "ref_avg_cost": 521
+        },
+        {
+          "symbol": "3363.TWO",
+          "name": "上詮",
+          "ref_avg_cost": 700
+        }
+      ]
+    },
+    {
+      "id": "US",
+      "label": "美股",
+      "currency": "USD",
+      "items": [
+        {
+          "symbol": "SPY",
+          "name": "SPDR 標普500 ETF"
+        },
+        {
+          "symbol": "QQQ",
+          "name": "Invesco 那斯達克100 ETF"
+        },
+        {
+          "symbol": "SOXX",
+          "name": "iShares 半導體 ETF"
+        },
+        {
+          "symbol": "NVDA",
+          "name": "輝達 NVIDIA"
+        },
+        {
+          "symbol": "TSM",
+          "name": "台積電 ADR"
+        },
+        {
+          "symbol": "AVGO",
+          "name": "博通 Broadcom"
+        },
+        {
+          "symbol": "KLAC",
+          "name": "科磊 KLA"
+        }
+      ]
+    },
+    {
+      "id": "CRYPTO",
+      "label": "加密貨幣",
+      "currency": "USD",
+      "items": [
+        {
+          "symbol": "BTC-USD",
+          "name": "比特幣 Bitcoin"
+        },
+        {
+          "symbol": "ETH-USD",
+          "name": "以太幣 Ethereum"
+        },
+        {
+          "symbol": "SOL-USD",
+          "name": "Solana"
+        },
+        {
+          "symbol": "BNB-USD",
+          "name": "幣安幣 BNB"
+        },
+        {
+          "symbol": "XRP-USD",
+          "name": "瑞波幣 XRP"
+        }
+      ]
+    }
+  ]
+}

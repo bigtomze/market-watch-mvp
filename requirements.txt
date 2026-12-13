@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+yfinance
+twstock
+vectorbt
+pandas
+numpy
+pytest
+httpx

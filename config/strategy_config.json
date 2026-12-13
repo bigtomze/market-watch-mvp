@@ -1,0 +1,94 @@
+{
+  "_說明": "指標參數、警示規則與回測預設值。可直接替換。",
+  "timeframes": {
+    "1H": {
+      "label": "1H（近 60 天）",
+      "period": "60d",
+      "interval": "60m"
+    },
+    "1D": {
+      "label": "1D（近 1 年）",
+      "period": "1y",
+      "interval": "1d"
+    },
+    "1W": {
+      "label": "1W（近 3 年）",
+      "period": "3y",
+      "interval": "1wk"
+    },
+    "1M": {
+      "label": "1M（近 5 年）",
+      "period": "5y",
+      "interval": "1mo"
+    }
+  },
+  "default_timeframe": "1D",
+  "indicators": {
+    "ma": [
+      5,
+      20,
+      60
+    ],
+    "bollinger": {
+      "window": 20,
+      "std": 2
+    },
+    "rsi": {
+      "window": 14,
+      "overbought": 70,
+      "oversold": 30
+    },
+    "macd": {
+      "fast": 12,
+      "slow": 26,
+      "signal": 9
+    },
+    "volume_ma": 20
+  },
+  "alerts": {
+    "volume_spike": {
+      "enabled": true,
+      "multiplier": 2
+    },
+    "ma_cross": {
+      "enabled": true,
+      "fast": 5,
+      "slow": 20
+    },
+    "rsi_extreme": {
+      "enabled": true,
+      "overbought": 70,
+      "oversold": 30
+    },
+    "bollinger_break": {
+      "enabled": true
+    }
+  },
+  "backtest": {
+    "default_period": "2y",
+    "allowed_periods": [
+      "1y",
+      "2y",
+      "3y",
+      "5y"
+    ],
+    "initial_cash": 100000,
+    "slippage": 0.0005,
+    "fees": {
+      "TW": 0.0025,
+      "US": 0.001,
+      "CRYPTO": 0.001
+    },
+    "ma_cross": {
+      "fast_ma": 5,
+      "slow_ma": 20
+    },
+    "rsi_reversion": {
+      "rsi_window": 14,
+      "oversold": 30,
+      "overbought": 70
+    }
+  },
+  "cache_ttl_seconds": 300,
+  "disclaimer": "歷史回測僅供研究參考，不代表未來績效"
+}
