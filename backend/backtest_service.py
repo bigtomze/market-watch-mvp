@@ -483,7 +483,7 @@ def xirr(flows: list[tuple[pd.Timestamp, float]]) -> float | None:
 
 def run_dca(df: pd.DataFrame, a: int, b: int, amount: float, fee_rate: float, slippage: float,
             min_fee: float = 0.0, integer_shares: bool = False, detail: bool = False) -> dict:
-    """每月第一個交易日（與前一根不同月份）開盤買固定金額，只買不賣。台股以整股（股）計、手續費最低 min_fee 元，
+    """每段從第一根 K 線（所在月份，即使在月中）開始買，之後每月第一個交易日開盤買固定金額，只買不賣。台股以整股（股）計、手續費最低 min_fee 元，
     買不足一股的零錢留到下個月一起買。"""
     o = df["Open"].to_numpy(dtype=float)
     cl = df["Close"].to_numpy(dtype=float)
@@ -491,7 +491,7 @@ def run_dca(df: pd.DataFrame, a: int, b: int, amount: float, fee_rate: float, sl
     shares = cash = invested = 0.0
     flows, values, invested_curve, buys = [], [], [], []
     for t in range(a, b):
-        if t > 0 and ym[t] != ym[t - 1]:
+        if t == a or ym[t] != ym[t - 1]:  # 每段第一根（含月中開始）與之後每月第一個交易日都買
             invested += amount
             cash += amount
             px = o[t] * (1 + slippage)

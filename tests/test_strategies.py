@@ -233,11 +233,16 @@ def test_dca_tw_integer_shares_and_min_fee():
     first = r["buys"][0]
     assert first["shares"] == 9 and first["fee"] == 20, "1000 元買 9 股，手續費 2.25 元 < 最低 20 元"
     months = sorted({(t.year, t.month) for t in df.index})
-    assert r["metrics"]["buys"] == len(months) - 1, "每月第一個交易日買一次（首月資料起點不是月初，不買）"
-    assert r["metrics"]["invested"] == 1000 * (len(months) - 1)
+    assert r["metrics"]["buys"] == len(months), "每段從第一根所在月份開始買，之後每月第一個交易日買一次"
+    assert r["metrics"]["invested"] == 1000 * len(months)
+    assert r["buys"][0]["date"] == df.index[0].strftime("%Y-%m-%d")
     assert r["metrics"]["win_rate_pct"] is None and r["metrics"]["total_trades"] is None
-    # 零錢累積：每月剩 80 元，第 2 個月 1080 元 → 仍買 10 股
+    # 零錢累積：每月剩 80 元，第 2 個月可用 1080 元 → 買 10 股
     assert r["buys"][1]["shares"] == 10
+    # 零錢累積：每月投入 1000 只買得起 9 股（920 元）時，剩 80 元
+    mid_df = df.iloc[5:]  # 從月中開始的一段：第一根仍買
+    mid = bs.run_dca(mid_df, 0, len(mid_df), amount=1000, fee_rate=0.0025, slippage=0.0, min_fee=20, integer_shares=True, detail=True)
+    assert mid["buys"][0]["date"] == mid_df.index[0].strftime("%Y-%m-%d") and mid["buys"][0]["shares"] == 9
     big = bs.run_dca(df, 0, len(df), amount=10000, fee_rate=0.0025, slippage=0.0, min_fee=20, integer_shares=True, detail=True)
     assert big["buys"][0]["shares"] == 99 and big["buys"][0]["fee"] == pytest.approx(24.75)
 
