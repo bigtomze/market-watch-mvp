@@ -61,58 +61,61 @@
       <div id="chart-area">
       <div id="draw-toolbar" aria-label="畫圖工具"></div>
       <div id="charts">
-        <div class="pane main"><div id="legend"></div><div id="chart-main" class="chart"></div></div>
-        <div class="pane sub"><div class="pane-title" id="vol-title">成交量</div><div id="chart-vol" class="chart"></div></div>
-        <div class="pane sub"><div class="pane-title">RSI(14)</div><div id="chart-rsi" class="chart"></div></div>
-        <div class="pane sub macd"><div class="pane-title">MACD(12, 26, 9) <span class="c-dif">DIF</span> <span class="c-dea">DEA</span></div><div id="chart-macd" class="chart"></div></div>
+        <div class="pane main" id="pane-main"><div id="legend"></div><div id="chart-main" class="chart"></div></div>
+        <div class="pane sub" id="pane-vol"><div class="pane-title" id="vol-title">成交量</div><div id="chart-vol" class="chart"></div></div>
+        <div class="pane sub" id="pane-rsi"><div class="pane-title">RSI(14)</div><div id="chart-rsi" class="chart"></div></div>
+        <div class="pane sub macd" id="pane-macd"><div class="pane-title">MACD(12, 26, 9) <span class="c-dif">DIF</span> <span class="c-dea">DEA</span></div><div id="chart-macd" class="chart"></div></div>
       </div>
       </div>
     </section>
 
     <section id="view-backtest" class="view" hidden>
+      <div id="bt-top">
+      <div class="panel bt-pane" id="bt-lb-panel" hidden>
+        <div class="panel-title lb-title">策略排行榜
+          <span class="seg-toggle" id="lb-mode"><button type="button" data-mode="oos" class="active">樣本外</button><button type="button" data-mode="full">全期</button></span>
+          <span id="lb-meta" class="legend-inline"></span>
+        </div>
+        <div class="table-wrap pane-body"><table id="lb-table" class="lb-table"></table></div>
+        <div class="hint lb-legend">點任一列查看該策略的單一回測詳情。🏅 各組第一：A 勝率、B CAGR、C MDD 最小（且 CAGR&gt;0）、D Sharpe。灰底「樣本不足」= 樣本外交易 &lt; 5 筆；「樣本外衰退」= 樣本外 Sharpe 低於樣本內一半；樣本不足或樣本外 CAGR 為負者不能當第一名。DCA 固定置頂當對照，不參與排名。</div>
+      </div>
+      </div>
       <div id="bt-layout">
         <form id="bt-form" class="panel" autocomplete="off">
           <h3>回測設定</h3>
           <label>標的<input id="bt-symbol" required></label>
-          <label>策略
-            <select id="bt-strategy">
-              <option value="ma_cross">均線交叉</option>
-              <option value="rsi_reversion">RSI 區間反轉</option>
-            </select>
+          <label>策略（依 A～E 分組）
+            <select id="bt-strategy"></select>
           </label>
-          <div id="bt-params-ma" class="params">
-            <label>快線 fast_ma<input id="bt-fast" type="number" min="1" value="5"></label>
-            <label>慢線 slow_ma<input id="bt-slow" type="number" min="2" value="20"></label>
-          </div>
-          <div id="bt-params-rsi" class="params" hidden>
-            <label>RSI 週期<input id="bt-rsiw" type="number" min="2" value="14"></label>
-            <label>超賣（買進）<input id="bt-os" type="number" value="30"></label>
-            <label>超買（賣出）<input id="bt-ob" type="number" value="70"></label>
-          </div>
+          <p id="bt-strat-desc" class="hint"></p>
+          <div id="bt-params" class="params"></div>
           <label>回測區間
-            <select id="bt-period"><option value="1y">近 1 年</option><option value="2y" selected>近 2 年</option><option value="3y">近 3 年</option><option value="5y">近 5 年</option></select>
+            <select id="bt-period"><option value="1y">近 1 年</option><option value="2y">近 2 年</option><option value="3y">近 3 年</option><option value="5y" selected>近 5 年</option></select>
           </label>
           <label>初始資金<input id="bt-cash" type="number" min="1" value="100000"></label>
           <label>單邊手續費率<input id="bt-fees" type="number" step="0.0001" min="0" value="0.001"></label>
           <label>滑價<input id="bt-slip" type="number" step="0.0001" min="0" value="0.0005"></label>
-          <p class="hint">手續費依市場自動帶入（台股 0.25%、美股 0.1%、加密貨幣 0.1%），可手動調整。訊號收盤後計算並 shift(1)，下一根開盤成交。</p>
-          <button type="submit" id="bt-run" class="primary">執行回測</button>
+          <p class="hint">手續費依市場自動帶入（台股 0.25%、美股 0.1%、加密貨幣 0.1%），可手動調整。第 t 根收盤判斷訊號、第 t+1 根開盤成交；純多頭、全倉進出、不放空、不加槓桿；停損也是收盤判斷、隔日開盤出場。</p>
+          <button type="submit" id="bt-run" class="primary">執行單一回測</button>
+          <button type="button" id="lb-run" class="primary lb-btn">🏆 一鍵跑排行榜（預設參數）</button>
+          <p class="hint">排行榜：用預設參數對目前標的與區間跑完 13 套策略（不做參數最佳化）。依日期前 70% 樣本內、後 30% 樣本外；預設依樣本外排名。</p>
         </form>
         <div id="bt-result">
-          <div id="bt-msg" class="panel muted">設定參數後按「執行回測」。</div>
+          <div id="bt-msg" class="panel muted">設定參數後按「執行單一回測」，或按「一鍵跑排行榜」比較全部策略。</div>
           <div id="bt-cards" class="cards" hidden></div>
-          <div class="panel" id="bt-equity-panel" hidden>
-            <div class="panel-title">權益曲線 <span class="legend-inline"><i class="dot" style="background:#2962ff"></i>策略權益 <i class="dot" style="background:#f0b90b"></i>Buy &amp; Hold</span></div>
-            <div id="bt-equity" class="chart"></div>
+          <div class="panel" id="bt-seg-panel" hidden></div>
+          <div class="panel bt-pane" id="bt-equity-panel" hidden>
+            <div class="panel-title">權益曲線 <span class="legend-inline"><i class="dot" style="background:#2962ff"></i><span id="bt-eq-l1">策略權益</span> <i class="dot" style="background:#f0b90b"></i><span id="bt-eq-l2">Buy &amp; Hold</span></span></div>
+            <div id="bt-equity" class="chart pane-body"></div>
           </div>
-          <div class="panel" id="bt-price-panel" hidden>
+          <div class="panel bt-pane" id="bt-price-panel" hidden>
             <div class="panel-title">價格與買賣點 <span class="legend-inline"><i class="mk buy">▲</i>買進 <i class="mk sell">▼</i>賣出</span></div>
-            <div id="bt-price" class="chart"></div>
+            <div id="bt-price" class="chart pane-body"></div>
           </div>
-          <details class="panel" id="bt-trades-panel" hidden>
-            <summary>交易明細（<span id="bt-trade-count">0</span> 筆）</summary>
-            <div class="table-wrap"><table id="bt-trades"></table></div>
-          </details>
+          <div class="panel bt-pane" id="bt-trades-panel" hidden>
+            <div class="panel-title">交易明細（<span id="bt-trade-count">0</span> 筆）</div>
+            <div class="table-wrap pane-body"><table id="bt-trades"></table></div>
+          </div>
         </div>
       </div>
     </section>
@@ -134,6 +137,7 @@
   </aside>
 </div>
 <footer id="footer">歷史回測僅供研究參考，不代表未來績效。本站僅提供看盤、技術指標、警示與回測，不提供任何下單功能，亦非投資建議。時間：Asia/Taipei (UTC+8)。</footer>
+<script src="/static/splitter.js"></script>
 <script src="/static/drawings.js"></script>
 <script src="/static/app.js"></script>
 </body>

@@ -1,15 +1,15 @@
 """Pydantic schema。"""
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
 
 class BacktestRequest(BaseModel):
     symbol: str = Field(..., description="代號，例如 2330、2330.TW、NVDA、BTC-USD")
-    strategy: Literal["ma_cross", "rsi_reversion"] = "ma_cross"
-    period: str = Field("2y", description="回測區間：1y / 2y / 3y / 5y")
+    strategy: str = Field("ma_cross", description="策略代碼，見 GET /api/strategies")
+    period: str | None = Field(None, description="回測區間：1y / 2y / 3y / 5y；未填用設定檔預設（5y）")
     initial_cash: float = Field(100000, gt=0)
     fees: float | None = Field(None, ge=0, lt=0.5, description="單邊手續費率（小數）；未填依市場預設")
     slippage: float | None = Field(None, ge=0, lt=0.5)
@@ -20,6 +20,17 @@ class BacktestRequest(BaseModel):
     rsi_window: int | None = Field(None, ge=2, le=100)
     oversold: float | None = Field(None, gt=0, lt=100)
     overbought: float | None = Field(None, gt=0, lt=100)
+    params: dict[str, Any] | None = Field(None, description="策略參數（鍵名見 GET /api/strategies）；與上方舊欄位並存時以 params 為準")
+    refresh: bool = False
+
+
+class LeaderboardRequest(BaseModel):
+    symbol: str = Field(..., description="代號")
+    period: str | None = Field(None, description="回測區間；未填用設定檔預設（5y）")
+    initial_cash: float = Field(100000, gt=0)
+    fees: float | None = Field(None, ge=0, lt=0.5)
+    slippage: float | None = Field(None, ge=0, lt=0.5)
+    monthly_amount: float | None = Field(None, gt=0, description="DCA 每月投入金額；未填 10,000")
     refresh: bool = False
 
 

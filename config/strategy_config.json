@@ -65,7 +65,7 @@
     }
   },
   "backtest": {
-    "default_period": "2y",
+    "default_period": "5y",
     "allowed_periods": [
       "1y",
       "2y",
@@ -87,7 +87,18 @@
       "rsi_window": 14,
       "oversold": 30,
       "overbought": 70
-    }
+    },
+    "split_ratio": 0.7,
+    "tw_min_fee": 20,
+    "walk_forward": {
+      "train_years": 2,
+      "test_months": 6,
+      "rolls": 3
+    },
+    "dca": {
+      "monthly_amount": 10000
+    },
+    "_說明": "default_period 5y：MA200 / 波動率濾網等策略需要至少 2 倍回看期的資料；split_ratio 為樣本內比例（依日期切分）"
   },
   "cache_ttl_seconds": 300,
   "disclaimer": "歷史回測僅供研究參考，不代表未來績效",

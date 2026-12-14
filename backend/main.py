@@ -11,14 +11,14 @@ from fastapi.staticfiles import StaticFiles
 from . import data_service as ds
 from . import realtime_service as rt
 from . import watchlist_service as wls
-from .backtest_service import BacktestError, run_backtest
+from .backtest_service import BacktestError, run_backtest, run_leaderboard, strategies_payload
 from .config import find_watch_item, get_strategy_config, get_watchlist
 from .indicators import compute_indicators, scan_alerts, series_payload
-from .models import BacktestRequest, WatchlistAddRequest, WatchlistPatchRequest
+from .models import BacktestRequest, LeaderboardRequest, WatchlistAddRequest, WatchlistPatchRequest
 
 FRONTEND = Path(__file__).resolve().parent.parent / "frontend"
 
-app = FastAPI(title="三市場看盤與回測（僅供研究，不含下單）", version="0.2.0")
+app = FastAPI(title="三市場看盤與回測（僅供研究，不含下單）", version="0.3.0")
 
 
 def _tf(tf: str) -> tuple[str, str, str]:
@@ -275,10 +275,29 @@ def api_backtest(req: BacktestRequest):
         "fast_ma": req.fast_ma, "slow_ma": req.slow_ma,
         "rsi_window": req.rsi_window, "oversold": req.oversold, "overbought": req.overbought,
     }
+    params = {k: v for k, v in params.items() if v is not None}
+    params.update({k: v for k, v in (req.params or {}).items() if v is not None})
     try:
         return run_backtest(
             req.symbol, req.strategy, req.period, req.initial_cash, req.fees, req.slippage, params, req.refresh
         )
+    except BacktestError as e:
+        raise HTTPException(422, str(e))
+    except ds.DataUnavailable as e:
+        raise HTTPException(404, str(e))
+
+
+@app.get("/api/strategies")
+def api_strategies():
+    """回測策略清單（A～E 分組、預設參數與可調範圍）。"""
+    return strategies_payload()
+
+
+@app.post("/api/leaderboard")
+def api_leaderboard(req: LeaderboardRequest):
+    """以預設參數對同一標的與區間跑完全部策略：樣本內 / 樣本外 / 全期績效、Buy & Hold 對照、各組徽章與防過擬合標示。"""
+    try:
+        return run_leaderboard(req.symbol, req.period, req.initial_cash, req.fees, req.slippage, req.monthly_amount, req.refresh)
     except BacktestError as e:
         raise HTTPException(422, str(e))
     except ds.DataUnavailable as e:

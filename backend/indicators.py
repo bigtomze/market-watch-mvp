@@ -45,6 +45,14 @@ def macd(close: pd.Series, fast: int = 12, slow: int = 26, signal: int = 9) -> p
     return pd.DataFrame({"macd_dif": dif, "macd_dea": dea, "macd_hist": (dif - dea) * 2})
 
 
+def atr(df: pd.DataFrame, window: int = 14) -> pd.Series:
+    """Wilder ATR：真實區間 TR = max(H-L, |H-前收|, |L-前收|)，以 1/window 指數平滑。只用當下與過去資料。"""
+    prev = df["Close"].shift(1)
+    tr = pd.concat([df["High"] - df["Low"], (df["High"] - prev).abs(), (df["Low"] - prev).abs()], axis=1).max(axis=1, skipna=True)
+    tr.iloc[0] = df["High"].iloc[0] - df["Low"].iloc[0]
+    return tr.ewm(alpha=1 / window, adjust=False, min_periods=window).mean()
+
+
 def compute_indicators(df: pd.DataFrame, cfg: dict | None = None) -> pd.DataFrame:
     """回傳與 df 同索引的指標表。欄位：ma{N}、bb_*、vol_ma、rsi、macd_*。"""
     cfg = (cfg or get_strategy_config())["indicators"]

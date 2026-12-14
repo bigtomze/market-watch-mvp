@@ -11,7 +11,7 @@
   var state = {
     cfg: null, watch: null, quotes: {}, market: 'TW', symbol: null, tf: '1D', data: null,
     ind: { ma5: true, ma20: true, ma60: true, bb: false },
-    schemeManual: false, schemeValue: 'us', btFeesDirty: false, loadSeq: 0, auto: 30, tickBusy: false, lastUpdate: null
+    schemeManual: false, schemeValue: 'us', btFeesDirty: false, strats: null, lb: null, lbMode: 'oos', lbSort: { key: 'sharpe_ratio', dir: -1 }, btBusy: false, lbBusy: false, loadSeq: 0, auto: 30, tickBusy: false, lastUpdate: null
   };
   try { var sa = localStorage.getItem('mw_auto'); if (sa !== null) state.auto = parseInt(sa, 10) || 0; else state.auto = null; } catch (e) { state.auto = null; }
   var DRAW = null;
@@ -478,6 +478,7 @@
 
   /* ---------- 回測 ---------- */
   var BT = {};
+  var GROUP_BADGE_LABEL = { A: '勝率', B: 'CAGR', C: 'MDD 最小', D: 'Sharpe' };
   function mkBtCharts() {
     if (BT.equity) return;
     BT.equity = mkChart('bt-equity', true);
@@ -508,53 +509,159 @@
     if (s) c.appendChild(el('div', 's', s));
     return c;
   }
+  function stratSpec(key) {
+    var out = null;
+    (state.strats ? state.strats.groups : []).forEach(function (g) { g.strategies.forEach(function (s) { if (s.key === key) out = Object.assign({ group: g.id, group_label: g.label }, s); }); });
+    return out;
+  }
+  function buildStrategySelect() {
+    var sel = $('#bt-strategy'); sel.textContent = '';
+    var no = 0;
+    state.strats.groups.forEach(function (g) {
+      var og = document.createElement('optgroup'); og.label = g.id + '｜' + g.label;
+      g.strategies.forEach(function (s) { no++; var o = el('option', null, no + '. ' + s.label); o.value = s.key; og.appendChild(o); });
+      sel.appendChild(og);
+    });
+    sel.value = 'ma_cross';
+    renderParams('ma_cross');
+  }
+  function renderParams(key, values) {
+    var s = stratSpec(key), box = $('#bt-params'); box.textContent = '';
+    if (!s) return;
+    $('#bt-strat-desc').textContent = s.group + ' 組（' + s.group_label + '）：' + s.desc;
+    s.params.forEach(function (p) {
+      var v = values && values[p.key] !== undefined ? values[p.key] : p.default;
+      var lab = el('label', p.type === 'bool' ? 'chk' : null);
+      var inp;
+      if (p.type === 'bool') {
+        inp = el('input'); inp.type = 'checkbox'; inp.checked = !!v;
+        lab.appendChild(inp); lab.appendChild(document.createTextNode(p.label));
+      } else if (p.type === 'select') {
+        lab.appendChild(document.createTextNode(p.label));
+        inp = el('select');
+        p.options.forEach(function (o) { var op = el('option', null, o.label); op.value = o.value; inp.appendChild(op); });
+        inp.value = v; lab.appendChild(inp);
+      } else {
+        lab.appendChild(document.createTextNode(p.label + '（' + p.min + '–' + Number(p.max).toLocaleString('en-US') + '）'));
+        inp = el('input'); inp.type = 'number'; inp.min = p.min; inp.max = p.max; inp.step = p.step || 1; inp.value = v;
+        lab.appendChild(inp);
+      }
+      inp.dataset.key = p.key; inp.dataset.type = p.type; inp.className = 'bt-param';
+      if (p.hint) lab.title = p.hint;
+      box.appendChild(lab);
+    });
+  }
+  function collectParams() {
+    var out = {};
+    $$('#bt-params .bt-param').forEach(function (i) {
+      var t = i.dataset.type;
+      out[i.dataset.key] = t === 'bool' ? i.checked : (t === 'select' ? i.value : (t === 'int' ? parseInt(i.value, 10) : parseFloat(i.value)));
+    });
+    return out;
+  }
+  function btCommon() {
+    return { symbol: $('#bt-symbol').value.trim(), period: $('#bt-period').value, initial_cash: parseFloat($('#bt-cash').value),
+      fees: parseFloat($('#bt-fees').value), slippage: parseFloat($('#bt-slip').value) };
+  }
+  var DETAIL_PANES = ['#bt-cards', '#bt-seg-panel', '#bt-equity-panel', '#bt-price-panel', '#bt-trades-panel'];
   function runBacktest(ev) {
-    ev.preventDefault();
-    var strat = $('#bt-strategy').value;
-    var body = {
-      symbol: $('#bt-symbol').value.trim(), strategy: strat, period: $('#bt-period').value,
-      initial_cash: parseFloat($('#bt-cash').value), fees: parseFloat($('#bt-fees').value), slippage: parseFloat($('#bt-slip').value)
-    };
-    if (strat === 'ma_cross') { body.fast_ma = parseInt($('#bt-fast').value, 10); body.slow_ma = parseInt($('#bt-slow').value, 10); }
-    else { body.rsi_window = parseInt($('#bt-rsiw').value, 10); body.oversold = parseFloat($('#bt-os').value); body.overbought = parseFloat($('#bt-ob').value); }
+    if (ev) ev.preventDefault();
+    var body = btCommon(); body.strategy = $('#bt-strategy').value; body.params = collectParams();
     var btn = $('#bt-run'); btn.disabled = true; btn.textContent = '回測中…';
-    var msg = $('#bt-msg'); msg.hidden = false; msg.className = 'panel muted'; msg.textContent = '回測計算中（vectorbt）…';
-    api('/api/backtest', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    var msg = $('#bt-msg'); msg.hidden = false; msg.className = 'panel muted'; msg.style.color = ''; msg.textContent = '回測計算中（vectorbt）…';
+    state.btBusy = true;
+    return api('/api/backtest', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
       .then(renderBacktest)
       .catch(function (e) {
         msg.className = 'panel'; msg.textContent = '無法執行回測：' + e.message; msg.style.color = '#ef5350';
-        ['#bt-cards', '#bt-equity-panel', '#bt-price-panel', '#bt-trades-panel'].forEach(function (s) { $(s).hidden = true; });
+        DETAIL_PANES.forEach(function (s) { $(s).hidden = true; });
       })
-      .then(function () { btn.disabled = false; btn.textContent = '執行回測'; });
+      .then(function () { btn.disabled = false; btn.textContent = '執行單一回測'; state.btBusy = false; });
+  }
+  function segTable(r) {
+    var p = $('#bt-seg-panel'); p.textContent = ''; p.hidden = false;
+    p.appendChild(el('div', 'panel-title', '樣本內 / 樣本外（依日期 70% / 30% 切分，切點 ' + r.split_date + '）'));
+    var t = el('table', 'seg-table'), dca = r.is_dca;
+    var cols = dca ? [['投入總額', 'invested', 0], ['期末市值', 'final_value', 0], ['總報酬', 'total_return_pct', 'pct'], ['XIRR', 'xirr_pct', 'pct'], ['MDD', 'max_drawdown_pct', 'pct'], ['買入次數', 'buys', 0]]
+      : [['總報酬', 'total_return_pct', 'pct'], ['CAGR', 'annualized_return_pct', 'pct'], ['MDD', 'max_drawdown_pct', 'pct'], ['Sharpe', 'sharpe_ratio', 2], ['Sortino', 'sortino_ratio', 2], ['Calmar', 'calmar_ratio', 2], ['勝率', 'win_rate_pct', 'pct1'], ['交易次數', 'total_trades', 0], ['持倉占比', 'exposure_pct', 'pct1']];
+    var h = el('tr'); h.appendChild(el('th', null, '區段'));
+    cols.forEach(function (c) { h.appendChild(el('th', null, c[0])); });
+    if (!dca) h.appendChild(el('th', null, 'B&H 報酬'));
+    t.appendChild(h);
+    [['is', '樣本內'], ['oos', '樣本外'], ['full', '全期']].forEach(function (sg) {
+      var m = r.segments[sg[0]], tr = el('tr');
+      tr.appendChild(el('td', null, sg[1] + '（' + m.start_date + ' ~ ' + m.end_date + '）'));
+      cols.forEach(function (c) { tr.appendChild(el('td', null, fmtCell(m[c[1]], c[2]))); });
+      if (!dca) tr.appendChild(el('td', null, fmtPct(r.benchmark[sg[0]].total_return_pct)));
+      t.appendChild(tr);
+    });
+    p.appendChild(el('div', 'table-wrap', null)).appendChild(t);
+    var wf = r.walk_forward;
+    if (dca) return;
+    var wt = el('div', 'panel-title', 'Walk-forward（訓練 2 年、測試 6 個月、滾動 3 次；預設參數，不做最佳化）');
+    wt.style.marginTop = '10px'; p.appendChild(wt);
+    if (!wf || !wf.windows.length) { p.appendChild(el('div', 'muted', (wf && wf.message) || '資料不足以做 walk-forward')); return; }
+    var w = el('table', 'wf-table'), wh = el('tr');
+    ['測試期', '訓練起點', '報酬', 'MDD', 'Sharpe', '交易次數', '勝率', 'B&H 報酬'].forEach(function (x) { wh.appendChild(el('th', null, x)); });
+    w.appendChild(wh);
+    wf.windows.concat([Object.assign({ avg: true }, wf.average)]).forEach(function (x) {
+      var tr = el('tr', x.avg ? 'avg' : null);
+      [x.avg ? '平均' : x.test_start + ' ~ ' + x.test_end, x.avg ? '' : x.train_start, fmtPct(x.total_return_pct), fmtPct(x.max_drawdown_pct),
+        fmtCell(x.sharpe_ratio, 2), fmtCell(x.total_trades, x.avg ? 1 : 0), fmtCell(x.win_rate_pct, 'pct1'), fmtPct(x.benchmark_return_pct)].forEach(function (v) { tr.appendChild(el('td', null, v)); });
+      w.appendChild(tr);
+    });
+    p.appendChild(el('div', 'table-wrap', null)).appendChild(w);
+  }
+  function fmtCell(v, kind) {
+    if (v === null || v === undefined) return '--';
+    if (kind === 'pct') return fmtPct(v);
+    if (kind === 'pct1') return v.toFixed(1) + '%';
+    return fmt(v, kind);
   }
   function renderBacktest(r) {
     var msg = $('#bt-msg'); msg.style.color = '';
     msg.textContent = '';
+    state.btLast = r;
     if (!r.ok) {
       msg.hidden = false; msg.className = 'panel'; msg.textContent = r.message; msg.style.color = '#f0b90b';
-      ['#bt-cards', '#bt-equity-panel', '#bt-price-panel', '#bt-trades-panel'].forEach(function (s) { $(s).hidden = true; });
+      DETAIL_PANES.forEach(function (s) { $(s).hidden = true; });
       return;
     }
     var m = r.metrics, cl = colorsFor(r.market);
     var pc = function (v) { return v === null || v === undefined ? '#d1d4dc' : (v >= 0 ? cl.up : cl.down); };
     msg.className = 'panel muted';
-    msg.appendChild(el('div', null, r.name + '（' + r.symbol + '）' + r.strategy_label + '｜' + r.start_date + ' ~ ' + r.end_date + '｜' + r.bars_used + ' 根日K｜手續費 ' + (r.fees * 100).toFixed(3) + '%、滑價 ' + (r.slippage * 100).toFixed(3) + '%'));
+    var head = el('div', 'bt-head', r.name + '（' + r.symbol + '）' + r.group + ' 組・' + r.strategy_label + '｜' + r.start_date + ' ~ ' + r.end_date + '｜' + r.bars_used + ' 根日K｜手續費 ' + (r.fees * 100).toFixed(3) + '%、滑價 ' + (r.slippage * 100).toFixed(3) + '%');
+    msg.appendChild(head);
     r.warnings.forEach(function (w) { msg.appendChild(el('div', 'warnline', '⚠ ' + w)); });
     msg.appendChild(el('div', null, r.note));
     msg.hidden = false;
     var cards = $('#bt-cards'); cards.textContent = ''; cards.hidden = false;
-    cards.appendChild(card('總報酬', fmtPct(m.total_return_pct), '期末 ' + fmt(m.final_value, 0), pc(m.total_return_pct)));
-    cards.appendChild(card('年化報酬 (CAGR)', m.annualized_return_pct === null ? '--（區間過短）' : fmtPct(m.annualized_return_pct), null, pc(m.annualized_return_pct)));
-    cards.appendChild(card('最大回撤 (MDD)', fmtPct(m.max_drawdown_pct), 'Buy & Hold：' + fmtPct(m.benchmark_max_drawdown_pct), cl.down));
-    cards.appendChild(card('夏普值', m.sharpe_ratio === null ? '--' : m.sharpe_ratio.toFixed(2), '無風險利率 0%'));
-    cards.appendChild(card('勝率', m.win_rate_pct === null ? '--' : m.win_rate_pct.toFixed(1) + '%', '已平倉 ' + m.closed_trades + ' 筆' + (m.total_trades > m.closed_trades ? '（另有持有中部位未計入）' : '')));
-    cards.appendChild(card('交易次數', String(m.total_trades), null));
-    cards.appendChild(card('Buy & Hold 對照', fmtPct(m.benchmark_return_pct), '期末 ' + fmt(m.benchmark_final_value, 0), pc(m.benchmark_return_pct)));
-    var diff = (m.total_return_pct - m.benchmark_return_pct);
-    cards.appendChild(card('相對 Buy & Hold', fmtPct(diff), diff >= 0 ? '策略勝出' : '策略落後', pc(diff)));
+    if (r.is_dca) {
+      cards.appendChild(card('投入總額', fmt(m.invested, 0), '每月 ' + fmt(r.params.monthly_amount, 0) + '・' + m.buys + ' 次'));
+      cards.appendChild(card('期末市值', fmt(m.final_value, 0), '持有 ' + fmt(m.shares, 2) + ' 單位', pc(m.total_return_pct)));
+      cards.appendChild(card('總報酬', fmtPct(m.total_return_pct), '期末市值 ÷ 投入總額', pc(m.total_return_pct)));
+      cards.appendChild(card('XIRR', fmtCell(m.xirr_pct, 'pct'), '依實際現金流年化', pc(m.xirr_pct)));
+      cards.appendChild(card('市值曲線 MDD', fmtPct(m.max_drawdown_pct), null, cl.down));
+      cards.appendChild(card('勝率', '不適用', '只買不賣'));
+      cards.appendChild(card('交易次數', '不適用', '對照基準'));
+      cards.appendChild(card('排名', '不參與', '固定置頂當對照'));
+    } else {
+      cards.appendChild(card('總報酬', fmtPct(m.total_return_pct), '期末 ' + fmt(m.final_value, 0), pc(m.total_return_pct)));
+      cards.appendChild(card('年化報酬 (CAGR)', m.annualized_return_pct === null ? '--（區間過短）' : fmtPct(m.annualized_return_pct), (r.market === 'CRYPTO' ? '365' : '252') + ' 天年化', pc(m.annualized_return_pct)));
+      cards.appendChild(card('最大回撤 (MDD)', fmtPct(m.max_drawdown_pct), 'Buy & Hold：' + fmtPct(m.benchmark_max_drawdown_pct), cl.down));
+      cards.appendChild(card('Sharpe / Sortino', fmtCell(m.sharpe_ratio, 2) + ' / ' + fmtCell(m.sortino_ratio, 2), 'Calmar ' + fmtCell(m.calmar_ratio, 2) + '・無風險利率 0%'));
+      cards.appendChild(card('勝率', m.win_rate_pct === null ? '--' : m.win_rate_pct.toFixed(1) + '%', '已平倉 ' + m.closed_trades + ' 筆' + (m.total_trades > m.closed_trades ? '（另有持有中部位未計入）' : '')));
+      cards.appendChild(card('交易次數 / 持倉占比', m.total_trades + ' / ' + fmtCell(m.exposure_pct, 'pct1'), null));
+      cards.appendChild(card('Buy & Hold 對照', fmtPct(m.benchmark_return_pct), '期末 ' + fmt(m.benchmark_final_value, 0), pc(m.benchmark_return_pct)));
+      var diff = (m.total_return_pct - m.benchmark_return_pct);
+      cards.appendChild(card('相對 Buy & Hold', fmtPct(diff), diff >= 0 ? '策略勝出' : '策略落後', pc(diff)));
+    }
+    segTable(r);
 
+    $('#bt-eq-l1').textContent = r.curve_labels.strategy; $('#bt-eq-l2').textContent = r.curve_labels.buy_hold;
     $('#bt-equity-panel').hidden = false; $('#bt-price-panel').hidden = false;
     mkBtCharts();
+    BT.eq.applyOptions({ title: r.is_dca ? 'DCA 市值' : '策略' }); BT.bh.applyOptions({ title: r.is_dca ? '累積投入' : 'B&H' });
     BT.equity.resize($('#bt-equity').clientWidth, $('#bt-equity').clientHeight);
     BT.price.resize($('#bt-price').clientWidth, $('#bt-price').clientHeight);
     BT.eq.setData(r.equity_curve.map(function (x) { return { time: x.time, value: x.strategy }; }));
@@ -573,15 +680,115 @@
 
     var tp = $('#bt-trades-panel'); tp.hidden = false; $('#bt-trade-count').textContent = r.trades.length;
     var t = $('#bt-trades'); t.textContent = '';
-    var head = el('tr'); ['進場日', '進場價', '出場日', '出場價', '數量', '損益', '報酬率', '狀態'].forEach(function (h) { head.appendChild(el('th', null, h)); });
-    t.appendChild(head);
+    var hr = el('tr'); ['進場日', '進場價', '出場日', '出場價', '數量', '損益', '報酬率', '狀態'].forEach(function (h) { hr.appendChild(el('th', null, h)); });
+    t.appendChild(hr);
     if (!r.trades.length) { var e0 = el('tr'); var td = el('td', 'muted', '此區間沒有任何交易'); td.colSpan = 8; e0.appendChild(td); t.appendChild(e0); }
     r.trades.forEach(function (x) {
       var tr = el('tr');
       [x.entry_date, fmt(x.entry_price, p), x.exit_date || '--', x.exit_price === null ? '--' : fmt(x.exit_price, p), fmt(x.size, 2), fmt(x.pnl, 0), fmtPct(x.return_pct), x.status].forEach(function (v, i) {
-        var c = el('td', null, v); if (i === 5 || i === 6) c.style.color = x.pnl >= 0 ? cl.up : cl.down; tr.appendChild(c);
+        var c = el('td', null, v); if ((i === 5 || i === 6) && x.pnl !== null) c.style.color = x.pnl >= 0 ? cl.up : cl.down; tr.appendChild(c);
       });
       t.appendChild(tr);
+    });
+  }
+
+  /* ---------- 排行榜 ---------- */
+  var LB_COLS = [
+    { k: 'win_rate_pct', t: '勝率', f: 'pct1' }, { k: 'total_return_pct', t: '總報酬', f: 'pct' }, { k: 'annualized_return_pct', t: 'CAGR', f: 'pct' },
+    { k: 'max_drawdown_pct', t: 'MDD', f: 'pct' }, { k: 'sharpe_ratio', t: 'Sharpe', f: 2 }, { k: 'sortino_ratio', t: 'Sortino', f: 2 },
+    { k: 'calmar_ratio', t: 'Calmar', f: 2 }, { k: 'total_trades', t: '交易次數', f: 0 }, { k: 'exposure_pct', t: '持倉時間', f: 'pct1' }
+  ];
+  function runLeaderboard() {
+    var body = btCommon();
+    var btn = $('#lb-run'); btn.disabled = true; btn.textContent = '排行榜計算中…';
+    var panel = $('#bt-lb-panel'); panel.hidden = false;
+    $('#lb-meta').textContent = '計算中（' + body.symbol + '，13 套策略）…';
+    state.lbBusy = true;
+    return api('/api/leaderboard', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then(function (j) { state.lb = j; renderLeaderboard(); })
+      .catch(function (e) { $('#lb-meta').textContent = '無法產生排行榜：' + e.message; $('#lb-table').textContent = ''; })
+      .then(function () { btn.disabled = false; btn.textContent = '🏆 一鍵跑排行榜（預設參數）'; state.lbBusy = false; });
+  }
+  function lbVal(row, k) {
+    if (!row.ok) return null;
+    return row.segments[state.lbMode][k];
+  }
+  function renderLeaderboard() {
+    var j = state.lb; if (!j) return;
+    var mode = state.lbMode, cl = colorsFor(j.market);
+    $$('#lb-mode button').forEach(function (b) { b.classList.toggle('active', b.dataset.mode === mode); });
+    var bh = j.benchmark ? j.benchmark[mode] : null;
+    $('#lb-meta').textContent = j.name + '（' + j.symbol + '）｜' + j.start_date + ' ~ ' + j.end_date + '｜切點 ' + j.split_date +
+      '｜目前排名依：' + (mode === 'oos' ? '樣本外（後 30%）' : '全期') + '｜B&H ' + (bh ? fmtPct(bh.total_return_pct) : '--');
+    var t = $('#lb-table'); t.textContent = '';
+    var hr = el('tr');
+    var cols = [{ k: 'group', t: '組別' }, { k: 'label', t: '策略' }].concat(LB_COLS).concat([{ k: 'bh', t: 'B&H 報酬' }, { k: 'is_oos', t: 'Sharpe 內→外' }, { k: 'flags', t: '標示' }]);
+    cols.forEach(function (c) {
+      var th = el('th', null, c.t);
+      if (LB_COLS.indexOf(c) >= 0) {
+        th.className = 'sortable'; th.dataset.sort = c.k;
+        if (state.lbSort.key === c.k) th.textContent = c.t + (state.lbSort.dir < 0 ? ' ▼' : ' ▲');
+        th.addEventListener('click', function () {
+          if (state.lbSort.key === c.k) state.lbSort.dir = -state.lbSort.dir;
+          else state.lbSort = { key: c.k, dir: c.k === 'total_trades' ? -1 : -1 };
+          renderLeaderboard();
+        });
+      }
+      hr.appendChild(th);
+    });
+    t.appendChild(hr);
+    var dca = j.rows.filter(function (r) { return r.group === 'E'; });
+    var rest = j.rows.filter(function (r) { return r.group !== 'E'; });
+    var sk = state.lbSort.key, dir = state.lbSort.dir;
+    rest.sort(function (a, b) {
+      var va = lbVal(a, sk), vb = lbVal(b, sk);
+      if (va === null || va === undefined) return (vb === null || vb === undefined) ? 0 : 1;
+      if (vb === null || vb === undefined) return -1;
+      return dir * (va - vb);
+    });
+    dca.concat(rest).forEach(function (r) {
+      var tr = el('tr', 'lb-row'); tr.dataset.strategy = r.strategy;
+      tr.appendChild(el('td', 'g g-' + r.group, r.group));
+      var name = el('td', 'lb-name'); name.appendChild(el('span', null, r.strategy_label));
+      if (r.badges && r.badges[mode]) { var b = el('span', 'lb-badge', '🏅 ' + r.group + ' 組第一'); b.title = r.group + ' 組第一名（依' + GROUP_BADGE_LABEL[r.group] + '）'; name.appendChild(b); tr.classList.add('has-badge'); }
+      tr.appendChild(name);
+      if (!r.ok) {
+        tr.classList.add('row-insufficient');
+        var td = el('td', 'muted', r.message); td.colSpan = cols.length - 2; td.style.textAlign = 'left'; tr.appendChild(td);
+      } else if (r.group === 'E') {
+        tr.classList.add('row-dca');
+        var m = r.segments[mode];
+        name.title = '投入總額 ' + fmt(m.invested, 0) + '、期末市值 ' + fmt(m.final_value, 0) + '、XIRR ' + fmtCell(m.xirr_pct, 'pct');
+        [['不適用'], [fmtPct(m.total_return_pct), m.total_return_pct], ['XIRR ' + fmtCell(m.xirr_pct, 'pct'), m.xirr_pct], [fmtPct(m.max_drawdown_pct)], ['—'], ['—'], ['—'], ['不適用'], ['—'],
+          [bh ? fmtPct(bh.total_return_pct) : '--'], ['—'], ['對照基準（不排名）']].forEach(function (x, i) {
+          var c = el('td', i === 11 ? 'lb-flags' : null, x[0]); if (x.length > 1 && x[1] !== null) c.style.color = x[1] >= 0 ? cl.up : cl.down; tr.appendChild(c);
+        });
+      } else {
+        var mm = r.segments[mode];
+        LB_COLS.forEach(function (c) {
+          var td = el('td', null, fmtCell(mm[c.k], c.f));
+          if (c.k === 'total_return_pct' || c.k === 'annualized_return_pct') { if (mm[c.k] !== null) td.style.color = mm[c.k] >= 0 ? cl.up : cl.down; }
+          if (c.k === sk) td.classList.add('sorted');
+          tr.appendChild(td);
+        });
+        tr.appendChild(el('td', 'muted', bh ? fmtPct(bh.total_return_pct) : '--'));
+        tr.appendChild(el('td', null, fmtCell(r.segments.is.sharpe_ratio, 2) + ' → ' + fmtCell(r.segments.oos.sharpe_ratio, 2)));
+        var fl = el('td', 'lb-flags');
+        if (r.flags.low_sample) { tr.classList.add('row-low'); fl.appendChild(el('span', 'tag tag-low', '樣本不足')); }
+        if (r.flags.oos_decay) fl.appendChild(el('span', 'tag tag-decay', '樣本外衰退'));
+        if (r.flags.oos_negative) fl.appendChild(el('span', 'tag tag-neg', 'CAGR<0'));
+        tr.appendChild(fl);
+      }
+      tr.title = '點一下查看此策略的單一回測詳情（權益曲線、買賣點、交易明細）';
+      tr.addEventListener('click', function () { openDetail(r.strategy); });
+      t.appendChild(tr);
+    });
+  }
+  function openDetail(key) {
+    $$('#lb-table tr.lb-row').forEach(function (x) { x.classList.toggle('sel', x.dataset.strategy === key); });
+    $('#bt-strategy').value = key; renderParams(key);
+    return runBacktest().then(function () {
+      var m = $('#bt-msg'); if (m && m.scrollIntoView) m.scrollIntoView({ block: 'start', behavior: 'auto' });
     });
   }
 
@@ -636,22 +843,39 @@
         if (v === 'backtest' && state.data) syncBacktestForm(state.data);
       });
     });
-    $('#bt-strategy').addEventListener('change', function () {
-      var ma = this.value === 'ma_cross'; $('#bt-params-ma').hidden = !ma; $('#bt-params-rsi').hidden = ma;
-    });
+    $('#bt-strategy').addEventListener('change', function () { renderParams(this.value); });
+    $('#lb-run').addEventListener('click', runLeaderboard);
+    $$('#lb-mode button').forEach(function (b) { b.addEventListener('click', function () { state.lbMode = b.dataset.mode; renderLeaderboard(); }); });
     $('#bt-fees').addEventListener('input', function () { state.btFeesDirty = true; });
     $('#bt-form').addEventListener('submit', runBacktest);
   }
 
+  var SPLIT = {};
+  function initSplitters() {
+    if (!window.MWSplit) return;
+    // 看盤頁：主圖（自動填滿）/ 成交量 / RSI / MACD 之間的分隔條，拖曳時同時調整上下兩格
+    SPLIT.chart = window.MWSplit.attach({ key: 'mw_split:chart', mode: 'pair', panes: [
+      { el: $('#pane-main'), flex: true, min: 160 },
+      { el: $('#pane-vol'), def: 92, min: 50 },
+      { el: $('#pane-rsi'), def: 92, min: 50 },
+      { el: $('#pane-macd'), def: 112, min: 60 }
+    ] });
+    // 回測頁：排行榜 / 權益曲線 / K 線買賣點 / 交易明細，每框下方一條分隔條（頁面可捲動）
+    SPLIT.bt = window.MWSplit.attach({ key: 'mw_split:bt', mode: 'above', panes: [
+      { el: $('#bt-lb-panel'), def: 540, min: 160 },
+      { el: $('#bt-equity-panel'), def: 300, min: 140 },
+      { el: $('#bt-price-panel'), def: 340, min: 160 },
+      { el: $('#bt-trades-panel'), def: 300, min: 120 }
+    ] });
+  }
   function init() {
     if (!LW) { document.body.insertAdjacentHTML('afterbegin', '<p style="padding:20px;color:#ef5350">無法載入 lightweight-charts（CDN 與本機備援皆失敗）。</p>'); return; }
     var qs = new URLSearchParams(location.search);
-    Promise.all([api('/api/config'), api('/api/watchlist')]).then(function (res) {
+    Promise.all([api('/api/config'), api('/api/watchlist'), api('/api/strategies')]).then(function (res) {
       state.cfg = res[0]; state.watch = res[1];
       var bt = state.cfg.backtest;
       $('#bt-cash').value = bt.initial_cash; $('#bt-slip').value = bt.slippage; $('#bt-period').value = bt.default_period;
-      $('#bt-fast').value = bt.ma_cross.fast_ma; $('#bt-slow').value = bt.ma_cross.slow_ma;
-      $('#bt-rsiw').value = bt.rsi_reversion.rsi_window; $('#bt-os').value = bt.rsi_reversion.oversold; $('#bt-ob').value = bt.rsi_reversion.overbought;
+      state.strats = res[2]; buildStrategySelect();
       state.tf = (qs.get('tf') || state.cfg.default_timeframe || '1D').toUpperCase();
       $$('#tf-group button').forEach(function (x) { x.classList.toggle('active', x.dataset.tf === state.tf); });
       if (state.auto === null) state.auto = (state.cfg.auto_refresh && state.cfg.auto_refresh.default) || 0;
@@ -660,13 +884,13 @@
         chart: C.main, series: S.candle, host: $('.pane.main'), toolbar: $('#draw-toolbar'),
         ctx: function () { return state.data ? { bars: state.data.bars, prec: state.prec, colors: colorsFor(state.data.market) } : null; }
       });
-      bind(); applyAuto(); renderTabs(); renderList();
+      bind(); applyAuto(); renderTabs(); renderList(); initSplitters();
       var start = qs.get('symbol') || '2308.TW';
       var ld = loadChart(start);
       loadAllQuotes();
       if (qs.get('view') === 'backtest') { var b = $('.main-tabs .tab[data-view="backtest"]'); b.click(); }
       window.__appReady = ld;
-      window.__mw = { state: state, draw: DRAW, charts: C, series: S, liveTick: liveTick };
+      window.__mw = { state: state, draw: DRAW, charts: C, series: S, liveTick: liveTick, split: SPLIT, bt: BT, runLeaderboard: runLeaderboard, openDetail: openDetail };
     }).catch(function (e) { document.body.insertAdjacentHTML('afterbegin', '<p style="padding:20px;color:#ef5350">初始化失敗：' + e.message + '</p>'); });
   }
   init();

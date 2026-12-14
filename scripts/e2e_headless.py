@@ -1,9 +1,9 @@
-"""端對端驗證（headless Chrome + CDP）：自選股管理、自動更新、畫圖工具、截圖。
+"""端對端驗證（headless Chrome + CDP）：自選股管理、自動更新、畫圖工具、可拖曳窗格、策略排行榜與詳情、截圖。
 
 用法（伺服器需以暫存自選清單啟動，避免改動正式 config/watchlist.json）：
   cp config/watchlist.default.json /tmp/mw-test-watchlist.json
   MW_WATCHLIST_PATH=/tmp/mw-test-watchlist.json ./start.sh &
-  .venv/bin/python scripts/e2e_headless.py [preview.png 輸出路徑]
+  .venv/bin/python scripts/e2e_headless.py [preview.png 輸出路徑] [preview-leaderboard.png 輸出路徑]
 """
 import asyncio, base64, json, subprocess, sys, time, urllib.request
 import websockets.asyncio.client as wc
@@ -11,6 +11,7 @@ import websockets.asyncio.client as wc
 PORT = 9333
 URL = "http://127.0.0.1:8765"
 OUT = sys.argv[1] if len(sys.argv) > 1 else "preview.png"
+LB_OUT = sys.argv[2] if len(sys.argv) > 2 else "preview-leaderboard.png"
 proc = subprocess.Popen(["google-chrome", "--headless=new", "--no-sandbox", "--disable-gpu", "--hide-scrollbars",
                          "--window-size=1440,900", f"--remote-debugging-port={PORT}", "--user-data-dir=/tmp/cdp-profile", "about:blank"],
                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -225,6 +226,110 @@ async def main():
         await mouse("mouseMoved", r["x"], r["y"]); await asyncio.sleep(0.5)
         check("2308.TW 圖形與參考均價同時顯示", json.loads(await S())["count"] == 2 and await js("window.__mw.state.data.ref_avg_cost") == 1849)
         await shot(OUT)
+
+        # ================= v0.3：看盤頁分隔條 =================
+        async def drag(sel, dy, idx=0):
+            await js(f"document.querySelectorAll('{sel}')[{idx}].scrollIntoView({{block:'center'}}); true"); await asyncio.sleep(0.3)
+            p = json.loads(await js(f"(function(){{var r=document.querySelectorAll('{sel}')[{idx}].getBoundingClientRect();return JSON.stringify({{x:r.left+r.width/2,y:r.top+r.height/2}})}})()"))
+            await mouse("mouseMoved", p["x"], p["y"]); await mouse("mousePressed", p["x"], p["y"], button="left", cc=1)
+            for k in range(1, 7): await mouse("mouseMoved", p["x"], p["y"] + dy * k / 6, button="left")
+            await mouse("mouseReleased", p["x"], p["y"] + dy, button="left", cc=1)
+            await asyncio.sleep(0.6)
+
+        def H(sel):
+            return js(f"Math.round(document.querySelector('{sel}').getBoundingClientRect().height)")
+
+        def chartH(sel):
+            return js(f"Math.round(document.querySelector('{sel} .tv-lightweight-charts').getBoundingClientRect().height)")
+
+        check("看盤頁有 3 條窗格分隔條", await js("document.querySelectorAll('#charts > .splitter').length") == 3)
+        v0, m0 = await H("#pane-vol"), await H("#pane-main")
+        await drag("#charts > .splitter", -70, 0)
+        v1, m1 = await H("#pane-vol"), await H("#pane-main")
+        check("看盤頁拖曳分隔條：成交量窗格變高、主圖變矮，圖表即時 resize", v1 >= v0 + 60 and m1 <= m0 - 60 and abs(await chartH("#pane-vol") - v1) <= 2, f"vol {v0}->{v1} main {m0}->{m1}")
+        await load(URL + "/?symbol=2308.TW")
+        check("看盤頁重新整理後窗格高度保留", abs(await H("#pane-vol") - v1) <= 1, await js("localStorage.getItem('mw_split:chart')"))
+        await js("document.querySelectorAll('#charts > .splitter')[0].dispatchEvent(new MouseEvent('dblclick',{bubbles:true})); true"); await asyncio.sleep(0.5)
+        check("雙擊分隔條恢復預設高度（92px）", await H("#pane-vol") == 92)
+
+        # ================= v0.3：回測排行榜 =================
+        await load(URL + "/?symbol=SPY&view=backtest")
+        check("策略選單依 A～E 分組共 13 套", await js("document.querySelectorAll('#bt-strategy optgroup').length") == 5 and await js("document.querySelectorAll('#bt-strategy option').length") == 13)
+        await js("var s=document.querySelector('#bt-strategy');s.value='down_streak';s.dispatchEvent(new Event('change'));true")
+        check("參數面板依策略切換（連跌 N 天：N、M、MA200 濾網）", await js("Array.from(document.querySelectorAll('#bt-params .bt-param')).map(function(i){return i.dataset.key}).join(',')") == "streak_n,max_hold,use_ma200"
+              and await js("document.querySelector('[data-key=streak_n]').min+'-'+document.querySelector('[data-key=streak_n]').max") == "2-5")
+        check("回測標的帶入 SPY", await js("document.querySelector('#bt-symbol').value") == "SPY")
+        await js("document.querySelector('#lb-run').click(); true")
+        for _ in range(90):
+            await asyncio.sleep(1)
+            if await js("!window.__mw.state.lbBusy && !!window.__mw.state.lb"):
+                break
+        lb = json.loads(await js("JSON.stringify(window.__mw.state.lb)") or "null")
+        rows_dom = await js("document.querySelectorAll('#lb-table tr.lb-row').length")
+        check("排行榜跑完 13 列（真實資料 SPY 5y）", lb and len(lb["rows"]) == 13 and rows_dom == 13 and lb["bars_used"] > 1000, f"bars={lb and lb['bars_used']} dom={rows_dom}")
+        check("DCA 固定置頂且不參與排名", await js("document.querySelector('#lb-table tr.lb-row').dataset.strategy") == "dca" and await js("document.querySelector('#lb-table tr.lb-row').classList.contains('row-dca')"))
+        badges = await js("Array.from(document.querySelectorAll('#lb-table tr.has-badge')).map(function(r){return r.dataset.strategy}).join(',')")
+        bad = [r for r in lb["rows"] if r["badges"]["oos"] and not r["flags"]["eligible"]]
+        check("徽章：每組最多一個，且不給樣本不足 / 樣本外 CAGR<0", not bad and len(badges.split(",")) <= 4 if badges else not bad, badges)
+        low = [r["strategy"] for r in lb["rows"] if r.get("flags") and r["flags"]["low_sample"]]
+        check("樣本不足列灰底標示", all([await js(f"document.querySelector('tr.lb-row[data-strategy={s}]').classList.contains('row-low')") for s in low]), low)
+        check("預設依樣本外排名、表頭可排序", await js("document.querySelector('#lb-meta').textContent.indexOf('樣本外')>=0") and await js("document.querySelectorAll('#lb-table th.sortable').length") == 9)
+        await js("Array.from(document.querySelectorAll('#lb-table th.sortable')).find(function(t){return t.dataset.sort==='annualized_return_pct'}).click(); true"); await asyncio.sleep(0.3)
+        order = json.loads(await js("JSON.stringify(Array.from(document.querySelectorAll('#lb-table tr.lb-row')).map(function(r){return r.dataset.strategy}))"))
+        by = {r["strategy"]: r for r in lb["rows"]}
+        vals = [by[s]["segments"]["oos"]["annualized_return_pct"] for s in order[1:] if by[s]["ok"] and by[s]["segments"]["oos"]["annualized_return_pct"] is not None]
+        check("點 CAGR 表頭 → 依樣本外 CAGR 由高到低", vals == sorted(vals, reverse=True) and order[0] == "dca", vals[:5])
+        await js("document.querySelector('#lb-mode button[data-mode=full]').click(); true"); await asyncio.sleep(0.3)
+        order_f = json.loads(await js("JSON.stringify(Array.from(document.querySelectorAll('#lb-table tr.lb-row')).map(function(r){return r.dataset.strategy}))"))
+        vals_f = [by[s]["segments"]["full"]["annualized_return_pct"] for s in order_f[1:] if by[s]["ok"] and by[s]["segments"]["full"]["annualized_return_pct"] is not None]
+        check("切換「全期」後改用全期績效排序", "全期" in await js("document.querySelector('#lb-meta').textContent") and vals_f == sorted(vals_f, reverse=True))
+        await js("document.querySelector('#lb-mode button[data-mode=oos]').click(); true"); await asyncio.sleep(0.3)
+        await js("Array.from(document.querySelectorAll('#lb-table th.sortable')).find(function(t){return t.dataset.sort==='sharpe_ratio'}).click(); true"); await asyncio.sleep(0.3)
+        check("頁尾免責聲明維持", "歷史回測僅供研究參考，不代表未來績效" in await js("document.querySelector('#footer').textContent"))
+        await js("document.querySelector('#view-backtest').scrollTop=0; true"); await asyncio.sleep(0.8)
+        await shot(LB_OUT)
+
+        # ---------- 點列 → 單一回測詳情 ----------
+        target = next((r["strategy"] for r in lb["rows"] if r["badges"]["oos"] and r["group"] == "B"), "ma_cross")
+        p = json.loads(await js(f"(function(){{var e=document.querySelector('tr.lb-row[data-strategy={target}] td.lb-name');e.scrollIntoView({{block:'center'}});var r=e.getBoundingClientRect();return JSON.stringify({{x:r.left+20,y:r.top+r.height/2}})}})()"))
+        await click(p["x"], p["y"])
+        for _ in range(40):
+            await asyncio.sleep(0.5)
+            if await js("!window.__mw.state.btBusy && !!window.__mw.state.btLast"):
+                break
+        last = json.loads(await js("JSON.stringify({s:window.__mw.state.btLast.strategy,eq:window.__mw.state.btLast.equity_curve.length,bars:window.__mw.state.btLast.bars_used,tr:window.__mw.state.btLast.trades.length,ok:window.__mw.state.btLast.ok})"))
+        check("點排行榜列 → 切到該策略單一回測詳情", last["s"] == target and last["ok"] and await js("document.querySelector('#bt-strategy').value") == target, last)
+        check("詳情顯示權益曲線、買賣點與交易明細", last["eq"] == last["bars"] and not await js("document.querySelector('#bt-equity-panel').hidden") and await js("document.querySelectorAll('#bt-trades tr').length") == max(last["tr"], 1) + 1
+              and await js("window.__mw.bt.candle.markers().length") > 0)
+        check("詳情含樣本內 / 樣本外與 walk-forward 表", await js("document.querySelectorAll('#bt-seg-panel .seg-table tr').length") == 4 and await js("document.querySelectorAll('#bt-seg-panel .wf-table tr').length") == 5)
+        p = json.loads(await js("(function(){var e=document.querySelector('tr.lb-row[data-strategy=dca] td.lb-name');e.scrollIntoView({block:'center'});var r=e.getBoundingClientRect();return JSON.stringify({x:r.left+20,y:r.top+r.height/2})})()"))
+        await click(p["x"], p["y"])
+        for _ in range(40):
+            await asyncio.sleep(0.5)
+            if await js("!window.__mw.state.btBusy && window.__mw.state.btLast.strategy==='dca'"):
+                break
+        check("點 DCA 列 → 顯示投入總額、XIRR、勝率不適用", await js("window.__mw.state.btLast.is_dca===true") and "XIRR" in await js("document.querySelector('#bt-cards').textContent") and "不適用" in await js("document.querySelector('#bt-cards').textContent"))
+
+        # ---------- 回測頁分隔條 ----------
+        check("回測頁每個框下方有分隔條（排行榜 / 權益 / K 線 / 明細 共 4 條）", await js("[].map.call(document.querySelectorAll('#view-backtest .splitter'),function(s){return s.dataset.above}).join(',')") == "bt-lb-panel,bt-equity-panel,bt-price-panel,bt-trades-panel")
+        e0, c0 = await H("#bt-equity-panel"), await chartH("#bt-equity")
+        await drag(".splitter[data-above=bt-equity-panel]", 90)
+        e1, c1 = await H("#bt-equity-panel"), await chartH("#bt-equity")
+        check("拖曳後權益曲線框變高，圖表同步 resize（不變形）", e1 >= e0 + 80 and c1 >= c0 + 80 and abs((e1 - e0) - (c1 - c0)) <= 2, f"panel {e0}->{e1} chart {c0}->{c1}")
+        await drag(".splitter[data-above=bt-price-panel]", -2000)
+        check("拖不到最小高度以下（K 線框最小 160px）", await H("#bt-price-panel") == 160)
+        stored = json.loads(await js("localStorage.getItem('mw_split:bt')"))
+        await load(URL + "/?symbol=SPY&view=backtest")
+        await js("var s=document.querySelector('#bt-strategy');s.value='ma_cross';s.dispatchEvent(new Event('change'));document.querySelector('#bt-run').click();true")
+        for _ in range(40):
+            await asyncio.sleep(0.5)
+            if await js("!window.__mw.state.btBusy && !!window.__mw.state.btLast"):
+                break
+        await asyncio.sleep(0.5)
+        check("重新整理後回測頁高度保留", abs(await H("#bt-equity-panel") - e1) <= 1 and await H("#bt-price-panel") == 160 and abs(await chartH("#bt-equity") - c1) <= 2, f"{stored} -> eq {await H('#bt-equity-panel')}")
+        await js("document.querySelector('.splitter[data-above=bt-equity-panel]').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));document.querySelector('.splitter[data-above=bt-price-panel]').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));true"); await asyncio.sleep(0.5)
+        check("雙擊恢復回測頁預設高度（權益 300、K 線 340）", await H("#bt-equity-panel") == 300 and await H("#bt-price-panel") == 340)
+
 asyncio.run(main())
 print("JS 錯誤/警告：", logs)
 ok = all(r[1] for r in results) and not logs
