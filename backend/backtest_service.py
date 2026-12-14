@@ -18,7 +18,7 @@ import pandas as pd
 
 from .config import get_strategy_config
 from .data_service import get_name, get_ohlcv, last_closed_pos, market_of
-from .indicators import atr as calc_atr, bollinger, macd as calc_macd, rsi as calc_rsi, sma
+from .indicators import adx as calc_adx, atr as calc_atr, bollinger, macd as calc_macd, rsi as calc_rsi, sma
 
 # 門檻常數（回測與策略說明共用，策略說明的名詞解釋直接讀這裡的值）
 STOCK_ANN_DAYS, CRYPTO_ANN_DAYS = 252, 365
@@ -35,9 +35,19 @@ GROUPS = {
     "C": "低回撤／防守",
     "D": "風險調整",
     "E": "定期定額基準",
+    "F": "狀態切換",
 }
-# 各組第一名的評比指標：A 勝率、B CAGR、C MDD 最小（且 CAGR>0）、D Sharpe
-GROUP_BADGE_METRIC = {"A": "win_rate_pct", "B": "annualized_return_pct", "C": "max_drawdown_pct", "D": "sharpe_ratio"}
+# 各組第一名的評比指標：A 勝率、B CAGR、C MDD 最小（且 CAGR>0）、D Sharpe、F Sharpe（兩個 ADX 門檻版本互比）
+GROUP_BADGE_METRIC = {"A": "win_rate_pct", "B": "annualized_return_pct", "C": "max_drawdown_pct", "D": "sharpe_ratio",
+                      "F": "sharpe_ratio"}
+# F 組狀態切換的固定設定（不開放調整，避免過擬合）
+REGIME_MA = 200             # 長均線
+REGIME_SLOPE_LOOKBACK = 20  # MA200 斜率：MA200[t] 與 20 根前的 MA200 比較
+REGIME_ADX_WINDOW = 14
+REGIME_TREND = {"entry_n": 20, "exit_n": 10}             # 上升趨勢 → 唐奇安通道 20 日突破 / 10 日低點出場
+REGIME_RANGE = {"bb_window": 20, "bb_std": 2.0}          # 盤整 → 布林下軌反彈，回到中軌出場
+# 排行榜中同一策略要並列的版本（只掃 ADX 門檻 20 與 25）
+LEADERBOARD_VARIANTS = {"regime_switch": [{"adx_threshold": 20}, {"adx_threshold": 25}]}
 
 
 def _num(key, label, default, lo, hi, step=1, integer=True, hint=None):
@@ -113,6 +123,12 @@ STRATEGY_SPECS: dict[str, dict] = {
     "dca": {"label": "定期定額（DCA）", "group": "E", "desc": "每月第一個交易日開盤買固定金額，只買不賣（對照基準，不參與排名）。", "params": [
         _num("monthly_amount", "每月投入金額", 10000, 100, 100_000_000, step=100, integer=False),
     ]},
+    # ---- F 狀態切換
+    "regime_switch": {"label": "狀態切換", "group": "F",
+                      "desc": "以 MA200 位置、MA200 20 日斜率與 ADX(14) 判斷行情：上升趨勢用唐奇安突破、盤整用布林下軌反彈、下跌空手。", "params": [
+        _sel("adx_threshold", "ADX 門檻", 25, [{"value": 20, "label": "20"}, {"value": 25, "label": "25"}],
+             hint="只提供 20 / 25 兩個值；子策略參數固定"),
+    ]},
 }
 STRATEGIES = tuple(STRATEGY_SPECS)
 STRATEGY_LABELS = {k: v["label"] for k, v in STRATEGY_SPECS.items()}
@@ -168,10 +184,10 @@ def resolve_params(strategy: str, params: dict | None) -> dict:
                 v = v.strip().lower() in ("1", "true", "yes", "on")
             out[k] = bool(v)
         elif ps["type"] == "select":
-            opts = [o["value"] for o in ps["options"]]
-            if v not in opts:
+            match = [o["value"] for o in ps["options"] if str(o["value"]) == str(v)]
+            if not match:
                 raise BacktestError(f"{ps['label']} 只能是：{'、'.join(o['label'] for o in ps['options'])}")
-            out[k] = v
+            out[k] = match[0]
         else:
             try:
                 num = float(v)
@@ -237,6 +253,19 @@ def _trailing(en: np.ndarray, close: np.ndarray, atr_v: np.ndarray, mult: float,
     return decide
 
 
+def regime_series(df: pd.DataFrame, adx_threshold: float) -> pd.Series:
+    """行情狀態（第 t 根收盤可知）：1 上升趨勢、2 盤整、0 下跌／其他（含指標尚未算出）。
+    上升：收盤 > MA200、MA200 高於 20 根前、ADX(14) ≥ 門檻；盤整：ADX < 門檻；其餘為 0（空手）。"""
+    c = df["Close"]
+    ma = sma(c, REGIME_MA)
+    slope_up = ma > ma.shift(REGIME_SLOPE_LOOKBACK)
+    ax = calc_adx(df, REGIME_ADX_WINDOW)
+    valid = ma.notna() & ma.shift(REGIME_SLOPE_LOOKBACK).notna() & ax.notna()
+    up = valid & (c > ma) & slope_up & (ax >= adx_threshold)
+    rng = valid & (ax < adx_threshold)
+    return pd.Series(np.where(up, 1, np.where(rng, 2, 0)), index=df.index)
+
+
 def build_plan(strategy: str, df: pd.DataFrame, p: dict, ann_days: int = 252) -> tuple[Callable[[int], np.ndarray], int]:
     """回傳 (decide(start) → 持倉狀態陣列, 最長回看期)。d[t] 只依賴第 t 根（含）以前的資料。"""
     c, o, h, l = df["Close"], df["Open"], df["High"], df["Low"]
@@ -253,6 +282,29 @@ def build_plan(strategy: str, df: pd.DataFrame, p: dict, ann_days: int = 252) ->
         thr = vol.rolling(252, min_periods=252).quantile(pct / 100.0)
         return (c > sma(c, 50)) & (vol < thr)
 
+    if strategy == "regime_switch":
+        reg = regime_series(df, float(p["adx_threshold"])).to_numpy()
+        hh = h.rolling(REGIME_TREND["entry_n"], min_periods=REGIME_TREND["entry_n"]).max().shift(1)
+        ll = l.rolling(REGIME_TREND["exit_n"], min_periods=REGIME_TREND["exit_n"]).min().shift(1)
+        t_en, t_ex = _arr(c > hh), _arr(c < ll)
+        b = bollinger(c, REGIME_RANGE["bb_window"], REGIME_RANGE["bb_std"])
+        r_en = _arr((c.shift(1) < b["bb_lower"].shift(1)) & (c > b["bb_lower"]))
+        r_ex = _arr(c >= b["bb_mid"])
+
+        def decide(start=0):
+            d = np.zeros(n, dtype=bool)
+            pos = False
+            for t in range(start, n):
+                g = reg[t]
+                if pos:
+                    # 下跌 → 出場；上升 / 盤整 → 改用「當下狀態」子策略的出場規則
+                    if g == 0 or (g == 1 and t_ex[t]) or (g == 2 and r_ex[t]):
+                        pos = False
+                elif (g == 1 and t_en[t] and not t_ex[t]) or (g == 2 and r_en[t] and not r_ex[t]):
+                    pos = True
+                d[t] = pos
+            return d
+        return decide, REGIME_MA + REGIME_SLOPE_LOOKBACK
     if strategy == "rsi_reversion":
         r = calc_rsi(c, p["rsi_window"])
         return sig(r < p["oversold"], r > p["overbought"]), p["rsi_window"]
@@ -411,9 +463,10 @@ def run_segment(vbt, df: pd.DataFrame, d: np.ndarray, a: int, b: int, init_cash:
     tr = pf.trades.records_readable
     held = pd.Series(d, index=df.index).shift(1, fill_value=False).iloc[a:b]  # 第 t 根持有 = d[t-1]
     m = perf_metrics(eq, init_cash, ann_days)
-    closed_pnl, trades, markers = [], [], []
+    closed_pnl, all_pnl, trades, markers = [], [], [], []
     for _, r in tr.iterrows():
         is_closed = str(r["Status"]).lower() == "closed"
+        all_pnl.append(float(r["PnL"]))  # 持有中的部位以區段最後收盤價計未實現損益
         if is_closed:
             closed_pnl.append(float(r["PnL"]))
         if detail:
@@ -428,11 +481,15 @@ def run_segment(vbt, df: pd.DataFrame, d: np.ndarray, a: int, b: int, init_cash:
                 "size": _f(r["Size"], 4), "pnl": _f(r["PnL"]), "return_pct": _f(float(r["Return"]) * 100),
                 "status": "已平倉" if exit_t else "持有中",
             })
-    wins = sum(1 for x in closed_pnl if x > 0)
+    wins = sum(1 for x in all_pnl if x > 0)
+    cwins = sum(1 for x in closed_pnl if x > 0)
     m.update({
-        "win_rate_pct": _f(wins / len(closed_pnl) * 100) if closed_pnl else None,
+        # 勝率 = 所有交易（含持有中，以最後收盤價計）中賺錢的比例；另附只算已平倉的勝率
+        "win_rate_pct": _f(wins / len(all_pnl) * 100) if all_pnl else None,
+        "win_rate_closed_pct": _f(cwins / len(closed_pnl) * 100) if closed_pnl else None,
         "total_trades": int(len(tr)),
         "closed_trades": len(closed_pnl),
+        "open_trades": int(len(tr)) - len(closed_pnl),
         "exposure_pct": _f(float(held.mean()) * 100) if len(held) else None,
         "start_date": _date_str(seg.index[0]), "end_date": _date_str(seg.index[-1]), "bars": int(len(seg)),
     })
@@ -488,7 +545,7 @@ def run_dca(df: pd.DataFrame, a: int, b: int, amount: float, fee_rate: float, sl
     o = df["Open"].to_numpy(dtype=float)
     cl = df["Close"].to_numpy(dtype=float)
     ym = df.index.year.to_numpy() * 12 + df.index.month.to_numpy()
-    shares = cash = invested = 0.0
+    shares = cash = invested = cost = 0.0
     flows, values, invested_curve, buys = [], [], [], []
     for t in range(a, b):
         if t == a or ym[t] != ym[t - 1]:  # 每段第一根（含月中開始）與之後每月第一個交易日都買
@@ -507,6 +564,7 @@ def run_dca(df: pd.DataFrame, a: int, b: int, amount: float, fee_rate: float, sl
             if qty > 0:
                 shares += qty
                 cash -= qty * px + fee
+                cost += qty * px + fee
                 buys.append({"date": _date_str(df.index[t]), "price": _f(px, 4), "shares": _f(qty, 4), "fee": _f(fee)})
             flows.append((df.index[t], -amount))
         values.append(shares * cl[t] + cash)
@@ -524,6 +582,10 @@ def run_dca(df: pd.DataFrame, a: int, b: int, amount: float, fee_rate: float, sl
         "xirr_pct": _f(x * 100) if x is not None else None,
         "max_drawdown_pct": _max_dd_pct(mv_nz) if len(mv_nz) else None,
         "buys": len(buys), "shares": _f(shares, 4),
+        # 平均成本（含手續費）與期末收盤價：DCA 報酬為負時，通常是平均成本高於期末價
+        "avg_cost": _f(cost / shares, 4) if shares > 0 else None,
+        "last_close": _f(cl[b - 1], 4) if b > a else None,
+        "cash_left": _f(cash),
         "win_rate_pct": None, "total_trades": None,
         "start_date": _date_str(idx[0]), "end_date": _date_str(idx[-1]), "bars": int(len(idx)),
     }
@@ -656,6 +718,13 @@ def _evaluate(vbt, ctx: dict, strategy: str, p: dict, detail: bool, with_wf: boo
             wf = {"windows": [], "average": None, "message": "資料不足以做 walk-forward（需約 3.5 年：訓練 2 年 + 測試 6 個月 × 3）"}
     out = {**base, "ok": True, "insufficient": False, "message": None, "need": need, "segments": segs,
            "benchmark": bh, "flags": _flags(segs), "walk_forward": wf}
+    if strategy == "regime_switch":
+        reg = regime_series(df, float(p["adx_threshold"]))
+
+        def share(a, b):
+            seg = reg.iloc[a:b]
+            return {k: _f(float((seg == v).mean()) * 100, 1) for k, v in (("up", 1), ("range", 2), ("down", 0))}
+        out["regime_share"] = {"full": share(0, n), "is": share(0, s), "oos": share(s, n)}
     if detail:
         out["_full"] = full
         out["_bh_eq"] = bh_full_eq
@@ -719,7 +788,7 @@ def run_backtest(
                 "curve_labels": {"strategy": "DCA 市值", "buy_hold": "累積投入"},
                 "markers": markers, "trades": trades, "recent_trades": trades[-10:], "benchmark": None, "flags": None,
                 "walk_forward": None, "warnings": [],
-                "note": "每月第一個交易日開盤買入固定金額、只買不賣；" + ("台股以整股計、每筆手續費最低 20 元，不足一股的金額留到下月。" if ctx["mkt"] == "TW" else "可買零碎單位。") + "勝率與交易次數不適用。"}
+                "note": "每月第一個交易日開盤買入固定金額、只買不賣；" + ("台股以整股計、每筆手續費最低 20 元，不足一股的金額留到下月。" if ctx["mkt"] == "TW" else "可買零碎單位。") + "勝率與交易次數不適用。報酬以「累積投入本金」為分母；和 Buy & Hold（區段第一天一次買進）不同，DCA 的成本是各月買價的平均，可對照平均成本與期末價。"}
     full = ev["_full"]
     eq, eq_bh = full["equity"], ev["_bh_eq"]
     bh = ev["benchmark"]["full"]
@@ -731,7 +800,7 @@ def run_backtest(
     if len(trades) == 0:
         warns.append("此區間內策略沒有觸發任何交易（0 筆），績效等同空手；可嘗試拉長區間或調整參數。")
     if trades and trades[-1]["exit_date"] is None:
-        warns.append("最後一筆交易仍持有中，績效以最新收盤價計算未實現損益。")
+        warns.append("最後一筆交易仍持有中，績效與勝率以最新收盤價計算未實現損益。")
     fl = ev["flags"]
     if fl["low_sample"]:
         warns.append("樣本外交易少於 5 筆（樣本不足），樣本外績效參考價值有限。")
@@ -743,11 +812,12 @@ def run_backtest(
             "curve_labels": {"strategy": "策略權益", "buy_hold": "Buy & Hold"},
             "markers": full["markers"], "trades": trades, "recent_trades": trades[-10:],
             "benchmark": ev["benchmark"], "flags": fl, "walk_forward": ev["walk_forward"], "warnings": warns,
+            "regime_share": ev.get("regime_share"),
             "note": "訊號於收盤後計算並 shift(1)，下一根 K 線開盤成交；停損同樣以收盤判斷、隔日開盤出場；純多頭、全倉進出；價格未還原股利。"}
 
 
 def _badges(rows: list[dict], mode: str) -> None:
-    """各組第一名（A 勝率、B CAGR、C MDD 最小且 CAGR>0、D Sharpe）；樣本不足或樣本外 CAGR 為負者不能當第一名。"""
+    """各組第一名（A 勝率、B CAGR、C MDD 最小且 CAGR>0、D／F Sharpe）；樣本不足或樣本外 CAGR 為負者不能當第一名。"""
     for g, metric in GROUP_BADGE_METRIC.items():
         best, best_v = None, None
         for r in rows:
@@ -776,10 +846,24 @@ def run_leaderboard(symbol: str, period: str | None = None, initial_cash: float 
     ctx = _context(symbol, period, initial_cash, fees, slippage, refresh)
     rows = []
     for k in STRATEGIES:
-        p = resolve_params(k, {"monthly_amount": monthly_amount} if k == "dca" else None)
-        ev = _evaluate(vbt, ctx, k, p, detail=False)
-        ev["badges"] = {"oos": False, "full": False}
-        rows.append(ev)
+        for var in LEADERBOARD_VARIANTS.get(k, [None]):
+            over = {"monthly_amount": monthly_amount} if k == "dca" else var
+            p = resolve_params(k, over)
+            ev = _evaluate(vbt, ctx, k, p, detail=False)
+            ev["badges"] = {"oos": False, "full": False}
+            ev["row_id"] = k if var is None else k + "@" + "_".join(f"{a}{b}" for a, b in var.items())
+            if var is not None:
+                ev["variant"] = var
+                ev["strategy_label"] = STRATEGY_SPECS[k]["label"] + "（" + "、".join(
+                    f"{'ADX≥' if a == 'adx_threshold' else a + '='}{b}" for a, b in var.items()) + "）"
+            rows.append(ev)
+        if k in LEADERBOARD_VARIANTS:
+            # 多版本只用「樣本內」Sharpe 標出較佳者，不看樣本外，避免偷看答案
+            vs = [r for r in rows if r["strategy"] == k and r["ok"]]
+            if vs:
+                best = max(vs, key=lambda r: r["segments"]["is"].get("sharpe_ratio") if r["segments"]["is"].get("sharpe_ratio") is not None else -1e9)
+                for r in vs:
+                    r["is_pick"] = r is best
     ranked = [r for r in rows if r["group"] != "E"]
     _badges(ranked, "oos")
     _badges(ranked, "full")

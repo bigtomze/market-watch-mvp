@@ -193,7 +193,9 @@ body.splitting iframe,body.splitting canvas{pointer-events:none}
 .lb-name{text-align:left;white-space:nowrap}
 .lb-badge{margin-left:6px;font-size:11px;padding:0 6px;border-radius:9px;background:#f0b90b26;color:#f0b90b;border:1px solid #f0b90b88}
 td.g{text-align:center;font-weight:700}
-.g-A{color:#26a69a}.g-B{color:#2962ff}.g-C{color:#e040fb}.g-D{color:#ff9800}.g-E{color:#f0b90b}
+.g-A{color:#26a69a}.g-B{color:#2962ff}.g-C{color:#e040fb}.g-D{color:#ff9800}.g-E{color:#f0b90b}.g-F{color:#00bcd4}
+.tag-pick{color:#00bcd4;border-color:#00bcd488}
+.regime-share{color:#9aa4b2;margin-top:2px}
 .lb-flags{text-align:left;white-space:nowrap}
 .tag{display:inline-block;font-size:11px;padding:0 6px;margin-right:4px;border-radius:9px;border:1px solid}
 .tag-low{color:#b2b5be;border-color:#787b86}

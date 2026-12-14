@@ -254,7 +254,7 @@ async def main():
 
         # ================= v0.3：回測排行榜 =================
         await load(URL + "/?symbol=SPY&view=backtest")
-        check("策略選單依 A～E 分組共 13 套", await js("document.querySelectorAll('#bt-strategy optgroup').length") == 5 and await js("document.querySelectorAll('#bt-strategy option').length") == 13)
+        check("策略選單依 A～F 分組共 14 套", await js("document.querySelectorAll('#bt-strategy optgroup').length") == 6 and await js("document.querySelectorAll('#bt-strategy option').length") == 14)
         await js("var s=document.querySelector('#bt-strategy');s.value='down_streak';s.dispatchEvent(new Event('change'));true")
         check("參數面板依策略切換（連跌 N 天：N、M、MA200 濾網）", await js("Array.from(document.querySelectorAll('#bt-params .bt-param')).map(function(i){return i.dataset.key}).join(',')") == "streak_n,max_hold,use_ma200"
               and await js("document.querySelector('[data-key=streak_n]').min+'-'+document.querySelector('[data-key=streak_n]').max") == "2-5")
@@ -266,21 +266,21 @@ async def main():
                 break
         lb = json.loads(await js("JSON.stringify(window.__mw.state.lb)") or "null")
         rows_dom = await js("document.querySelectorAll('#lb-table tr.lb-row').length")
-        check("排行榜跑完 13 列（真實資料 SPY 5y）", lb and len(lb["rows"]) == 13 and rows_dom == 13 and lb["bars_used"] > 1000, f"bars={lb and lb['bars_used']} dom={rows_dom}")
+        check("排行榜跑完 15 列（14 套，F 組 ADX 20/25 兩列；真實資料 SPY 5y）", lb and len(lb["rows"]) == 15 and rows_dom == 15 and lb["bars_used"] > 1000, f"bars={lb and lb['bars_used']} dom={rows_dom}")
         check("DCA 固定置頂且不參與排名", await js("document.querySelector('#lb-table tr.lb-row').dataset.strategy") == "dca" and await js("document.querySelector('#lb-table tr.lb-row').classList.contains('row-dca')"))
         badges = await js("Array.from(document.querySelectorAll('#lb-table tr.has-badge')).map(function(r){return r.dataset.strategy}).join(',')")
         bad = [r for r in lb["rows"] if r["badges"]["oos"] and not r["flags"]["eligible"]]
-        check("徽章：每組最多一個，且不給樣本不足 / 樣本外 CAGR<0", not bad and len(badges.split(",")) <= 4 if badges else not bad, badges)
-        low = [r["strategy"] for r in lb["rows"] if r.get("flags") and r["flags"]["low_sample"]]
-        check("樣本不足列灰底標示", all([await js(f"document.querySelector('tr.lb-row[data-strategy={s}]').classList.contains('row-low')") for s in low]), low)
+        check("徽章：每組最多一個，且不給樣本不足 / 樣本外 CAGR<0", not bad and len(badges.split(",")) <= 5 if badges else not bad, badges)
+        low = [r["row_id"] for r in lb["rows"] if r.get("flags") and r["flags"]["low_sample"]]
+        check("樣本不足列灰底標示", all([await js(f"document.querySelector('tr.lb-row[data-row=\"{s}\"]').classList.contains('row-low')") for s in low]), low)
         check("預設依樣本外排名、表頭可排序", await js("document.querySelector('#lb-meta').textContent.indexOf('樣本外')>=0") and await js("document.querySelectorAll('#lb-table th.sortable').length") == 9)
         await js("Array.from(document.querySelectorAll('#lb-table th.sortable')).find(function(t){return t.dataset.sort==='annualized_return_pct'}).click(); true"); await asyncio.sleep(0.3)
-        order = json.loads(await js("JSON.stringify(Array.from(document.querySelectorAll('#lb-table tr.lb-row')).map(function(r){return r.dataset.strategy}))"))
-        by = {r["strategy"]: r for r in lb["rows"]}
+        order = json.loads(await js("JSON.stringify(Array.from(document.querySelectorAll('#lb-table tr.lb-row')).map(function(r){return r.dataset.row}))"))
+        by = {r["row_id"]: r for r in lb["rows"]}
         vals = [by[s]["segments"]["oos"]["annualized_return_pct"] for s in order[1:] if by[s]["ok"] and by[s]["segments"]["oos"]["annualized_return_pct"] is not None]
         check("點 CAGR 表頭 → 依樣本外 CAGR 由高到低", vals == sorted(vals, reverse=True) and order[0] == "dca", vals[:5])
         await js("document.querySelector('#lb-mode button[data-mode=full]').click(); true"); await asyncio.sleep(0.3)
-        order_f = json.loads(await js("JSON.stringify(Array.from(document.querySelectorAll('#lb-table tr.lb-row')).map(function(r){return r.dataset.strategy}))"))
+        order_f = json.loads(await js("JSON.stringify(Array.from(document.querySelectorAll('#lb-table tr.lb-row')).map(function(r){return r.dataset.row}))"))
         vals_f = [by[s]["segments"]["full"]["annualized_return_pct"] for s in order_f[1:] if by[s]["ok"] and by[s]["segments"]["full"]["annualized_return_pct"] is not None]
         check("切換「全期」後改用全期績效排序", "全期" in await js("document.querySelector('#lb-meta').textContent") and vals_f == sorted(vals_f, reverse=True))
         await js("document.querySelector('#lb-mode button[data-mode=oos]').click(); true"); await asyncio.sleep(0.3)
@@ -365,8 +365,8 @@ async def main():
         await js("document.querySelector('#bt-equity-panel').scrollIntoView({block:'center'}); true"); await asyncio.sleep(0.5)
         vc0 = json.loads(await visible_chart() or "null")
         await js("document.querySelector('#guide-toggle').click(); true"); await asyncio.sleep(1.5)
-        check("按「策略說明」打開面板，顯示 13 張策略卡與名詞解釋", not await js("document.querySelector('#guide-panel').hidden")
-              and await js("document.querySelectorAll('#guide-panel .guide-card').length") == 13 and await js("document.querySelectorAll('#guide-glossary + .guide-glossary dt').length") >= 18
+        check("按「策略說明」打開面板，顯示 14 張策略卡與名詞解釋", not await js("document.querySelector('#guide-panel').hidden")
+              and await js("document.querySelectorAll('#guide-panel .guide-card').length") == 14 and await js("document.querySelectorAll('#guide-glossary + .guide-glossary dt').length") >= 18
               and await js("document.querySelector('#guide-toggle').getAttribute('aria-expanded')") == "true")
         vc = json.loads(await visible_chart() or "null")
         w_open = await js("Math.round(document.querySelector('#bt-scroll').getBoundingClientRect().width)")
@@ -403,6 +403,43 @@ async def main():
         check("再按按鈕收合面板，版面恢復原本寬度，圖表跟著變回", await js("document.querySelector('#guide-panel').hidden") and w_back == w_closed
               and vc2 and vc2["w"] > (vc["w"] if vc else 0) and vc2["top"], f"寬 {w_open}->{w_back}（原 {w_closed}）；圖 {vc and vc['w']}->{vc2 and vc2['w']}")
         check("頁尾免責聲明保留", "歷史回測僅供研究參考，不代表未來績效" in await js("document.querySelector('#footer').textContent"))
+
+        # ================= v0.5：F 組狀態切換、勝率含持有中 =================
+        lb2 = json.loads(await js("JSON.stringify(window.__mw.state.lb)") or "null")
+        f_rows = [r for r in lb2["rows"] if r["group"] == "F"]
+        check("排行榜 F 組有 ADX≥20、ADX≥25 兩列，且只有一列標「樣本內較佳」",
+              [r["row_id"] for r in f_rows] == ["regime_switch@adx_threshold20", "regime_switch@adx_threshold25"]
+              and await js("document.querySelectorAll('tr.lb-row[data-strategy=regime_switch]').length") == 2
+              and await js("document.querySelectorAll('tr.lb-row[data-strategy=regime_switch] .tag-pick').length") == 1
+              and await js("document.querySelector('tr.lb-row[data-row=\"regime_switch@adx_threshold20\"] td.g').textContent") == "F",
+              [(r["row_id"], r.get("is_pick")) for r in f_rows])
+        await click_center('tr.lb-row[data-row=\\"regime_switch@adx_threshold20\\"] .lb-guide')
+        cs = json.loads(await card_state("regime_switch"))
+        ctext = await js("document.getElementById('guide-card-regime_switch').textContent")
+        check("點 F 組列的 ⓘ → 跳到狀態切換卡片（含子策略、優缺點）", cs["open"] and cs["hl"] and cs["inView"]
+              and all(w in ctext for w in ["MA200", "ADX(14)", "唐奇安", "布林下軌", "來回被洗", "優點"]), cs)
+        await js("document.querySelector('#guide-close').click(); true"); await asyncio.sleep(0.5)
+        p = json.loads(await js("(function(){var e=document.querySelector('tr.lb-row[data-row=\"regime_switch@adx_threshold20\"] td.g');e.scrollIntoView({block:'center'});var r=e.getBoundingClientRect();return JSON.stringify({x:r.left+r.width/2,y:r.top+r.height/2})})()"))
+        await js("window.__mw.state.btLast=null; true")
+        await click(p["x"], p["y"]); await wait_detail()
+        last = json.loads(await js("JSON.stringify({s:window.__mw.state.btLast.strategy,ok:window.__mw.state.btLast.ok,p:window.__mw.state.btLast.params,rs:window.__mw.state.btLast.regime_share})"))
+        check("點 F 組（ADX≥20）列 → 詳情用 ADX 門檻 20 回測，參數選單也是 20", last["s"] == "regime_switch" and last["ok"] and last["p"] == {"adx_threshold": 20}
+              and await js("document.querySelector('#bt-params [data-key=adx_threshold]').value") == "20", last)
+        check("狀態切換詳情顯示行情狀態占比與 walk-forward", "行情狀態占比" in await js("document.querySelector('#bt-msg').textContent")
+              and await js("document.querySelectorAll('#bt-seg-panel .wf-table tr').length") == 5 and last["rs"] and set(last["rs"]["full"]) == {"up", "range", "down"})
+        await js("var s=document.querySelector('#bt-strategy');s.value='regime_switch';s.dispatchEvent(new Event('change'));true"); await asyncio.sleep(0.3)
+        check("策略下拉選單選 F 組狀態切換 → ADX 門檻只有 20 / 25，預設 25",
+              await js("Array.from(document.querySelectorAll('#bt-params [data-key=adx_threshold] option')).map(function(o){return o.value}).join(',')") == "20,25"
+              and await js("document.querySelector('#bt-params [data-key=adx_threshold]').value") == "25"
+              and await js("document.querySelector('#bt-strategy option[value=regime_switch]').parentNode.label.indexOf('F')===0"))
+        await js("document.querySelector('#bt-guide-info').click(); true"); await asyncio.sleep(1.2)
+        cs = json.loads(await card_state("regime_switch"))
+        check("下拉選單旁 ⓘ → 跳到狀態切換卡片", cs["open"] and cs["hl"] and cs["inView"], cs)
+        await js("document.querySelector('#guide-close').click(); true"); await asyncio.sleep(0.5)
+        await js("var s=document.querySelector('#bt-strategy');s.value='rsi_reversion';s.dispatchEvent(new Event('change'));window.__mw.state.btLast=null;document.querySelector('#bt-run').click();true"); await wait_detail()
+        m = json.loads(await js("JSON.stringify(window.__mw.state.btLast.metrics)"))
+        wtxt = await js("Array.from(document.querySelectorAll('#bt-cards .card')).map(function(c){return c.textContent}).filter(function(t){return t.indexOf('勝率')===0})[0]||''")
+        check("勝率卡：有持有中部位時標示「含持有中」，不再顯示 --", (("含持有中" in wtxt and m["win_rate_pct"] is not None) if m["open_trades"] else ("已平倉" in wtxt)), wtxt)
 
 asyncio.run(main())
 print("JS 錯誤/警告：", logs)

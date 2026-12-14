@@ -1,4 +1,4 @@
-"""13 套策略的單元測試：不偷看未來、shift(1)、停損隔日開盤出場、DCA 與 XIRR、排行榜與防過擬合標示（皆不連網）。"""
+"""14 套策略的單元測試：不偷看未來、shift(1)、停損隔日開盤出場、DCA 與 XIRR、排行榜與防過擬合標示（皆不連網）。"""
 import math
 
 import numpy as np
@@ -45,6 +45,7 @@ def test_strategy_registry_groups():
         "C": ["ma_filter", "atr_trailing", "vol_filter"],
         "D": ["trend_stop"],
         "E": ["dca"],
+        "F": ["regime_switch"],
     }
     spec = {s["key"]: s for g in j["groups"] for s in g["strategies"]}
     rng = {p["key"]: (p["min"], p["max"], p["default"]) for p in spec["down_streak"]["params"] if p["type"] == "int"}
@@ -322,8 +323,8 @@ def test_leaderboard_api(fake_dl):
     r = client.post("/api/leaderboard", json={"symbol": "SPY"})
     assert r.status_code == 200, r.text
     j = r.json()
-    assert j["period"] == "5y" and j["default_mode"] == "oos" and len(j["rows"]) == 13
-    assert j["rows"][-1]["strategy"] == "dca" and j["rows"][-1]["group"] == "E"
+    assert j["period"] == "5y" and j["default_mode"] == "oos" and len(j["rows"]) == 15  # 14 套，F 組 ADX 20 / 25 兩列
+    assert [r["strategy"] for r in j["rows"] if r["group"] == "E"] == ["dca"]
     assert set(j["benchmark"]) == {"full", "is", "oos"}
     for row in j["rows"]:
         assert row["ok"], row["message"]
@@ -338,7 +339,7 @@ def test_leaderboard_api(fake_dl):
             assert k in m
         if row["badges"]["oos"]:
             assert row["flags"]["eligible"]
-    for g in "ABCD":
+    for g in "ABCDF":
         assert sum(1 for x in j["rows"] if x["group"] == g and x["badges"]["oos"]) <= 1
     assert j["disclaimer"] == "歷史回測僅供研究參考，不代表未來績效"
 
@@ -356,7 +357,7 @@ def test_backtest_detail_every_strategy(fake_dl, strategy):
     r = client.post("/api/backtest", json={"symbol": "SPY", "strategy": strategy})
     assert r.status_code == 200, r.text
     j = r.json()
-    assert j["ok"] and j["group"] in "ABCDE" and len(j["equity_curve"]) == j["bars_used"]
+    assert j["ok"] and j["group"] in "ABCDEF" and len(j["equity_curve"]) == j["bars_used"]
     assert set(j["segments"]) == {"full", "is", "oos"} and j["split_date"]
     if strategy == "dca":
         assert j["is_dca"] and j["metrics"]["xirr_pct"] is not None and j["walk_forward"] is None

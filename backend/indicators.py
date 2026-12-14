@@ -53,6 +53,26 @@ def atr(df: pd.DataFrame, window: int = 14) -> pd.Series:
     return tr.ewm(alpha=1 / window, adjust=False, min_periods=window).mean()
 
 
+def adx(df: pd.DataFrame, window: int = 14) -> pd.Series:
+    """Wilder ADX：+DM/-DM 與 TR 以 1/window 指數平滑得 +DI/-DI，DX = |+DI − -DI| / (+DI + -DI) × 100，再平滑一次。
+    只用當下與過去資料；前約 2×window 根為 NaN。"""
+    h, l, c = df["High"], df["Low"], df["Close"]
+    up, dn = h.diff(), -l.diff()
+    pdm = pd.Series(np.where((up > dn) & (up > 0), up, 0.0), index=df.index)
+    mdm = pd.Series(np.where((dn > up) & (dn > 0), dn, 0.0), index=df.index)
+    prev = c.shift(1)
+    tr = pd.concat([h - l, (h - prev).abs(), (l - prev).abs()], axis=1).max(axis=1, skipna=True)
+    pdm.iloc[0] = mdm.iloc[0] = np.nan
+    tr.iloc[0] = np.nan
+    a = 1 / window
+    atr_ = tr.ewm(alpha=a, adjust=False, min_periods=window).mean()
+    pdi = 100 * pdm.ewm(alpha=a, adjust=False, min_periods=window).mean() / atr_
+    mdi = 100 * mdm.ewm(alpha=a, adjust=False, min_periods=window).mean() / atr_
+    tot = pdi + mdi
+    dx = (100 * (pdi - mdi).abs() / tot).where(tot > 0, 0.0).where(tot.notna())
+    return dx.ewm(alpha=a, adjust=False, min_periods=window).mean()
+
+
 def compute_indicators(df: pd.DataFrame, cfg: dict | None = None) -> pd.DataFrame:
     """回傳與 df 同索引的指標表。欄位：ma{N}、bb_*、vol_ma、rsi、macd_*。"""
     cfg = (cfg or get_strategy_config())["indicators"]

@@ -1,4 +1,4 @@
-"""策略說明面板：13 張策略卡、參數範圍與程式定義一致、名詞解釋門檻來自程式常數（不連網）。"""
+"""策略說明面板：14 張策略卡、參數範圍與程式定義一致、名詞解釋門檻來自程式常數（不連網）。"""
 import pytest
 from fastapi.testclient import TestClient
 
@@ -15,12 +15,12 @@ def _guide():
     return r.json()
 
 
-def test_guide_has_all_13_cards_grouped():
+def test_guide_has_all_14_cards_grouped():
     g = _guide()
     cards = [c for grp in g["groups"] for c in grp["cards"]]
-    assert [c["key"] for c in cards] == list(bt.STRATEGIES) and len(cards) == 13
-    assert [grp["id"] for grp in g["groups"]] == ["A", "B", "C", "D", "E"]
-    assert {grp["id"]: grp["goal"] for grp in g["groups"]} == {"A": "勝率", "B": "報酬", "C": "低回撤", "D": "風險調整", "E": "基準"}
+    assert [c["key"] for c in cards] == list(bt.STRATEGIES) and len(cards) == 14
+    assert [grp["id"] for grp in g["groups"]] == ["A", "B", "C", "D", "E", "F"]
+    assert {grp["id"]: grp["goal"] for grp in g["groups"]} == {"A": "勝率", "B": "報酬", "C": "低回撤", "D": "風險調整", "E": "基準", "F": "依行情切換"}
     for c in cards:
         for k in ["entry", "exit", "fit", "unfit", "weakness", "goal", "label"]:
             assert c[k] and "{" not in c[k], (c["key"], k)
