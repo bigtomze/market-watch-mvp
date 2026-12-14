@@ -6,3 +6,6 @@ __pycache__/
 .env.*
 *.log
 .DS_Store
+
+# 使用者個人自選清單（由 watchlist.default.json 自動建立）
+config/watchlist.json
