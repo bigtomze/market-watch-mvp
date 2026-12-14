@@ -210,3 +210,37 @@ td.g{text-align:center;font-weight:700}
 .lb-table th,.lb-table td{padding:4px 8px}
 .lb-table th:nth-child(2){text-align:left}
 .lb-table th,.lb-table td{padding:4px 7px}
+
+/* v0.4：策略說明面板（推開式，不遮住圖表） */
+#view-backtest{flex-direction:row;overflow:hidden}
+#bt-scroll{flex:1 1 auto;min-width:0;overflow-y:auto;overflow-x:hidden}
+.strat-pick{display:flex;gap:4px;align-items:center}
+.strat-pick select{flex:1;min-width:0}
+.guide-info{flex:none;padding:3px 7px;color:#7e9cff}
+#guide-toggle{border-color:#7e9cff88;color:#c5d3ff}
+#guide-toggle[aria-expanded=true]{background:#2962ff33;color:#fff}
+#guide-panel{flex:none;width:400px;max-width:42%;display:flex;flex-direction:column;min-height:0;border-left:1px solid var(--border);background:var(--panel)}
+#guide-panel[hidden]{display:none}
+.guide-head{flex:none;display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid var(--border)}
+.guide-head strong{font-size:14px;color:#fff}
+.guide-nav{display:flex;gap:4px;margin-left:auto}
+.guide-nav button,#guide-close{padding:2px 8px;font-size:12px}
+.guide-body{flex:1;overflow-y:auto;padding:10px 12px 20px}
+.guide-common{font-size:12px;color:#b2b5be;background:#171b26;border:1px solid var(--border);border-radius:6px;padding:6px 10px;margin-bottom:10px}
+.guide-common div{margin:3px 0}
+.guide-group{margin:14px 0 6px;font-weight:700;color:#fff;display:flex;gap:8px;align-items:center}
+.guide-goal{font-weight:500;font-size:11px;padding:0 7px;border-radius:9px;border:1px solid #7e9cff88;color:#c5d3ff}
+.guide-card{border:1px solid var(--border);border-radius:6px;background:#171b26;padding:8px 10px;margin-bottom:8px;scroll-margin-top:8px;transition:box-shadow .3s,border-color .3s}
+.guide-card.hl{border-color:#f0b90b;box-shadow:0 0 0 2px #f0b90b66,0 0 14px #f0b90b44}
+.guide-card h4{margin:0 0 6px;font-size:13px;color:#fff;display:flex;gap:6px;align-items:center}
+.guide-card dl{margin:0;display:grid;grid-template-columns:64px 1fr;gap:3px 8px;font-size:12px}
+.guide-card dt{color:var(--muted)}
+.guide-card dd{margin:0}
+.guide-card dd ul{margin:0;padding-left:16px}
+.guide-toc{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px}
+.guide-toc button{font-size:11px;padding:1px 7px}
+.guide-glossary dt{font-weight:600;color:#fff;margin-top:8px}
+.guide-glossary dd{margin:2px 0 0;font-size:12px;color:#c9ccd3}
+.lb-guide{border:0;background:transparent;padding:0 3px;color:#7e9cff;font-size:12px;cursor:pointer}
+.lb-guide:hover{color:#fff;background:transparent}
+.lb-name .lb-guide-name{cursor:help;border-bottom:1px dotted #7e9cff88}

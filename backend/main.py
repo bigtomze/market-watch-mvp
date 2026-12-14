@@ -11,6 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from . import data_service as ds
 from . import realtime_service as rt
 from . import watchlist_service as wls
+from .strategy_guide import guide_payload
 from .backtest_service import BacktestError, run_backtest, run_leaderboard, strategies_payload
 from .config import find_watch_item, get_strategy_config, get_watchlist
 from .indicators import compute_indicators, scan_alerts, series_payload
@@ -291,6 +292,12 @@ def api_backtest(req: BacktestRequest):
 def api_strategies():
     """回測策略清單（A～E 分組、預設參數與可調範圍）。"""
     return strategies_payload()
+
+
+@app.get("/api/strategy-guide")
+def api_strategy_guide():
+    """策略說明面板：13 張策略卡（參數表直接取自策略參數定義）與名詞解釋。"""
+    return guide_payload()
 
 
 @app.post("/api/leaderboard")

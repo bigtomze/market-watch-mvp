@@ -70,6 +70,7 @@
     </section>
 
     <section id="view-backtest" class="view" hidden>
+      <div id="bt-scroll">
       <div id="bt-top">
       <div class="panel bt-pane" id="bt-lb-panel" hidden>
         <div class="panel-title lb-title">策略排行榜
@@ -85,7 +86,7 @@
           <h3>回測設定</h3>
           <label>標的<input id="bt-symbol" required></label>
           <label>策略（依 A～E 分組）
-            <select id="bt-strategy"></select>
+            <span class="strat-pick"><select id="bt-strategy"></select><button type="button" id="bt-guide-info" class="guide-info" title="看這個策略的說明">ⓘ</button></span>
           </label>
           <p id="bt-strat-desc" class="hint"></p>
           <div id="bt-params" class="params"></div>
@@ -98,6 +99,7 @@
           <p class="hint">手續費依市場自動帶入（台股 0.25%、美股 0.1%、加密貨幣 0.1%），可手動調整。第 t 根收盤判斷訊號、第 t+1 根開盤成交；純多頭、全倉進出、不放空、不加槓桿；停損也是收盤判斷、隔日開盤出場。</p>
           <button type="submit" id="bt-run" class="primary">執行單一回測</button>
           <button type="button" id="lb-run" class="primary lb-btn">🏆 一鍵跑排行榜（預設參數）</button>
+          <button type="button" id="guide-toggle" aria-expanded="false" aria-controls="guide-panel">📖 策略說明</button>
           <p class="hint">排行榜：用預設參數對目前標的與區間跑完 13 套策略（不做參數最佳化）。依日期前 70% 樣本內、後 30% 樣本外；預設依樣本外排名。</p>
         </form>
         <div id="bt-result">
@@ -118,6 +120,15 @@
           </div>
         </div>
       </div>
+      </div>
+        <aside id="guide-panel" hidden aria-label="策略說明">
+      <div class="guide-head">
+        <strong>策略說明</strong>
+        <span class="guide-nav"><button type="button" id="guide-to-cards">策略卡</button><button type="button" id="guide-to-glossary">名詞解釋</button></span>
+        <button type="button" id="guide-close" title="收合策略說明">✕ 收合</button>
+      </div>
+      <div id="guide-body" class="guide-body"><p class="muted">載入中…</p></div>
+    </aside>
     </section>
   </main>
 

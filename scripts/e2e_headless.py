@@ -3,7 +3,7 @@
 用法（伺服器需以暫存自選清單啟動，避免改動正式 config/watchlist.json）：
   cp config/watchlist.default.json /tmp/mw-test-watchlist.json
   MW_WATCHLIST_PATH=/tmp/mw-test-watchlist.json ./start.sh &
-  .venv/bin/python scripts/e2e_headless.py [preview.png 輸出路徑] [preview-leaderboard.png 輸出路徑]
+  .venv/bin/python scripts/e2e_headless.py [preview.png 輸出路徑] [preview-leaderboard.png 輸出路徑] [preview-strategy-guide.png 輸出路徑]
 """
 import asyncio, base64, json, subprocess, sys, time, urllib.request
 import websockets.asyncio.client as wc
@@ -291,7 +291,7 @@ async def main():
 
         # ---------- 點列 → 單一回測詳情 ----------
         target = next((r["strategy"] for r in lb["rows"] if r["badges"]["oos"] and r["group"] == "B"), "ma_cross")
-        p = json.loads(await js(f"(function(){{var e=document.querySelector('tr.lb-row[data-strategy={target}] td.lb-name');e.scrollIntoView({{block:'center'}});var r=e.getBoundingClientRect();return JSON.stringify({{x:r.left+20,y:r.top+r.height/2}})}})()"))
+        p = json.loads(await js(f"(function(){{var e=document.querySelector('tr.lb-row[data-strategy={target}] td.g');e.scrollIntoView({{block:'center'}});var r=e.getBoundingClientRect();return JSON.stringify({{x:r.left+20,y:r.top+r.height/2}})}})()"))
         await click(p["x"], p["y"])
         for _ in range(40):
             await asyncio.sleep(0.5)
@@ -302,7 +302,7 @@ async def main():
         check("詳情顯示權益曲線、買賣點與交易明細", last["eq"] == last["bars"] and not await js("document.querySelector('#bt-equity-panel').hidden") and await js("document.querySelectorAll('#bt-trades tr').length") == max(last["tr"], 1) + 1
               and await js("window.__mw.bt.candle.markers().length") > 0)
         check("詳情含樣本內 / 樣本外與 walk-forward 表", await js("document.querySelectorAll('#bt-seg-panel .seg-table tr').length") == 4 and await js("document.querySelectorAll('#bt-seg-panel .wf-table tr').length") == 5)
-        p = json.loads(await js("(function(){var e=document.querySelector('tr.lb-row[data-strategy=dca] td.lb-name');e.scrollIntoView({block:'center'});var r=e.getBoundingClientRect();return JSON.stringify({x:r.left+20,y:r.top+r.height/2})})()"))
+        p = json.loads(await js("(function(){var e=document.querySelector('tr.lb-row[data-strategy=dca] td.g');e.scrollIntoView({block:'center'});var r=e.getBoundingClientRect();return JSON.stringify({x:r.left+r.width/2,y:r.top+r.height/2})})()"))
         await click(p["x"], p["y"])
         for _ in range(40):
             await asyncio.sleep(0.5)
@@ -329,6 +329,80 @@ async def main():
         check("重新整理後回測頁高度保留", abs(await H("#bt-equity-panel") - e1) <= 1 and await H("#bt-price-panel") == 160 and abs(await chartH("#bt-equity") - c1) <= 2, f"{stored} -> eq {await H('#bt-equity-panel')}")
         await js("document.querySelector('.splitter[data-above=bt-equity-panel]').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));document.querySelector('.splitter[data-above=bt-price-panel]').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));true"); await asyncio.sleep(0.5)
         check("雙擊恢復回測頁預設高度（權益 300、K 線 340）", await H("#bt-equity-panel") == 300 and await H("#bt-price-panel") == 340)
+
+        # ================= v0.4：策略說明面板 =================
+        GUIDE_OUT = sys.argv[3] if len(sys.argv) > 3 else "preview-strategy-guide.png"
+
+        async def wait_detail():
+            for _ in range(40):
+                await asyncio.sleep(0.5)
+                if await js("!window.__mw.state.btBusy && !!window.__mw.state.btLast"):
+                    return
+
+        def visible_chart():
+            """回傳詳情圖表中目前看得到的那個（權益曲線或 K 線）的寬度、canvas 寬度與中心點是否被遮住。"""
+            return js("""(function(){var ids=['bt-equity','bt-price'];for(var i=0;i<ids.length;i++){var b=document.getElementById(ids[i]);
+              if(!b.offsetParent && b.getClientRects().length===0) continue; var r=b.getBoundingClientRect(); if(r.width<=0||r.height<=0) continue;
+              var cv=b.querySelector('canvas'); var x=Math.max(r.left,0)+Math.min(r.width,innerWidth-Math.max(r.left,0))/2, y=Math.max(r.top,0)+Math.min(r.height,innerHeight-Math.max(r.top,0))/2;
+              var g=document.querySelector('#guide-panel').getBoundingClientRect();
+              var top_=Math.max(r.top,0), bot=Math.min(r.bottom,innerHeight), lef=Math.max(r.left,0), rig=Math.min(r.right,innerWidth);
+              if(bot-top_<20||rig-lef<20) continue; var x=(lef+rig)/2, y=(top_+bot)/2;
+              var hit=document.elementFromPoint(x,y);
+              return JSON.stringify({id:ids[i],w:Math.round(r.width),cw:cv?cv.width:0,top:hit?!!(hit.closest('#'+ids[i])):false, hit:hit?(hit.tagName+'#'+hit.id+'.'+hit.className):null,
+                overlapPanel:!document.querySelector('#guide-panel').hidden && r.right>g.left+1, right:Math.round(r.right), panelLeft:Math.round(g.left)})}
+              return JSON.stringify(null)})()""")
+
+        await load(URL + "/?symbol=SPY&view=backtest")
+        await js("document.querySelector('#bt-run').click(); true"); await wait_detail()
+        await js("document.querySelector('#lb-run').click(); true")
+        for _ in range(90):
+            await asyncio.sleep(1)
+            if await js("!window.__mw.state.lbBusy && !!window.__mw.state.lb"):
+                break
+        await js("document.querySelector('#bt-scroll').scrollTop=0; true"); await asyncio.sleep(0.5)
+        w_closed = await js("Math.round(document.querySelector('#bt-scroll').getBoundingClientRect().width)")
+        check("策略說明按鈕存在，面板預設收合", await js("!!document.querySelector('#guide-toggle') && document.querySelector('#guide-panel').hidden"))
+        await js("document.querySelector('#bt-equity-panel').scrollIntoView({block:'center'}); true"); await asyncio.sleep(0.5)
+        vc0 = json.loads(await visible_chart() or "null")
+        await js("document.querySelector('#guide-toggle').click(); true"); await asyncio.sleep(1.5)
+        check("按「策略說明」打開面板，顯示 13 張策略卡與名詞解釋", not await js("document.querySelector('#guide-panel').hidden")
+              and await js("document.querySelectorAll('#guide-panel .guide-card').length") == 13 and await js("document.querySelectorAll('#guide-glossary + .guide-glossary dt').length") >= 18
+              and await js("document.querySelector('#guide-toggle').getAttribute('aria-expanded')") == "true")
+        vc = json.loads(await visible_chart() or "null")
+        w_open = await js("Math.round(document.querySelector('#bt-scroll').getBoundingClientRect().width)")
+        check("打開後圖表寬度 > 0、canvas 已重設大小、沒有被面板遮住（推開式）", vc and vc["w"] > 0 and vc["cw"] > 0 and vc["top"] and not vc["overlapPanel"] and w_open < w_closed,
+              f"{vc} 回測區寬 {w_closed}->{w_open}")
+        await js("Array.from(document.querySelectorAll('.guide-toc button')).find(function(b){return b.textContent.indexOf('趨勢＋停損')>=0}).click(); true"); await asyncio.sleep(0.5)
+        await shot(GUIDE_OUT)
+
+        async def click_center(sel):
+            p = json.loads(await js(f"(function(){{var e=document.querySelector('{sel}');e.scrollIntoView({{block:'center'}});var r=e.getBoundingClientRect();return JSON.stringify({{x:r.left+r.width/2,y:r.top+r.height/2}})}})()"))
+            await click(p["x"], p["y"]); await asyncio.sleep(1.2)
+
+        def card_state(key):
+            return js(f"""(function(){{var c=document.getElementById('guide-card-{key}'),b=document.querySelector('#guide-body');var cr=c.getBoundingClientRect(),br=b.getBoundingClientRect();
+              return JSON.stringify({{hl:c.classList.contains('hl'),inView:cr.top>=br.top-2&&cr.top<br.bottom,open:!document.querySelector('#guide-panel').hidden}})}})()""")
+
+        await js("document.querySelector('#guide-close').click(); true"); await asyncio.sleep(0.8)
+        await click_center("tr.lb-row[data-strategy=donchian] .lb-guide-name")
+        cs = json.loads(await card_state("donchian"))
+        check("點排行榜的策略名稱 → 打開面板、捲到唐奇安卡片並高亮", cs["open"] and cs["hl"] and cs["inView"] and await js("!document.querySelector('#bt-lb-panel').hidden"), cs)
+        await js("document.querySelector('#guide-close').click(); true"); await asyncio.sleep(0.5)
+        await click_center("tr.lb-row[data-strategy=dca] .lb-guide")
+        cs = json.loads(await card_state("dca"))
+        check("點排行榜 DCA 列的 ⓘ → 跳到 DCA 卡片", cs["open"] and cs["hl"] and cs["inView"], cs)
+        await js("document.querySelector('#guide-close').click(); true"); await asyncio.sleep(0.5)
+        await js("var s=document.querySelector('#bt-strategy');s.value='down_streak';s.dispatchEvent(new Event('change'));document.querySelector('#bt-guide-info').click();true"); await asyncio.sleep(1.2)
+        cs = json.loads(await card_state("down_streak"))
+        check("策略下拉選單旁的 ⓘ → 跳到目前策略（連跌 N 天）卡片", cs["open"] and cs["hl"] and cs["inView"], cs)
+        await js("document.querySelector('#bt-equity-panel').scrollIntoView({block:'center'}); true"); await asyncio.sleep(0.5)
+        vc = json.loads(await visible_chart() or "null")
+        await js("document.querySelector('#guide-toggle').click(); true"); await asyncio.sleep(1.2)
+        w_back = await js("Math.round(document.querySelector('#bt-scroll').getBoundingClientRect().width)")
+        vc2 = json.loads(await visible_chart() or "null")
+        check("再按按鈕收合面板，版面恢復原本寬度，圖表跟著變回", await js("document.querySelector('#guide-panel').hidden") and w_back == w_closed
+              and vc2 and vc2["w"] > (vc["w"] if vc else 0) and vc2["top"], f"寬 {w_open}->{w_back}（原 {w_closed}）；圖 {vc and vc['w']}->{vc2 and vc2['w']}")
+        check("頁尾免責聲明保留", "歷史回測僅供研究參考，不代表未來績效" in await js("document.querySelector('#footer').textContent"))
 
 asyncio.run(main())
 print("JS 錯誤/警告：", logs)

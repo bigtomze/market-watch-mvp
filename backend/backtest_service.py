@@ -20,6 +20,15 @@ from .config import get_strategy_config
 from .data_service import get_name, get_ohlcv, last_closed_pos, market_of
 from .indicators import atr as calc_atr, bollinger, macd as calc_macd, rsi as calc_rsi, sma
 
+# 門檻常數（回測與策略說明共用，策略說明的名詞解釋直接讀這裡的值）
+STOCK_ANN_DAYS, CRYPTO_ANN_DAYS = 252, 365
+CAGR_MIN_BARS = 60          # 區段少於這麼多根不算 CAGR
+LOW_SAMPLE_TRADES = 5       # 樣本外交易少於此數 →「樣本不足」
+MIN_DATA_MULTIPLE = 2       # 資料長度至少為最長回看期的倍數
+DCA_MIN_BARS = 60
+DEFAULT_SPLIT_RATIO = 0.7
+DEFAULT_WALK_FORWARD = {"train_years": 2, "test_months": 6, "rolls": 3}
+
 GROUPS = {
     "A": "高勝率／均值回歸",
     "B": "高報酬／趨勢",
@@ -343,7 +352,7 @@ def build_signals(strategy: str, df: pd.DataFrame, params: dict) -> tuple[pd.Ser
     p = resolve_params(strategy, params)
     decide, lb = build_plan(strategy, df, p)
     en, ex = signals_from_hold(decide(0), df.index)
-    return en, ex, 2 * lb
+    return en, ex, MIN_DATA_MULTIPLE * lb
 
 
 # ---------------------------------------------------------------- 績效
@@ -357,7 +366,7 @@ def perf_metrics(eq: pd.Series, init_cash: float, ann_days: int) -> dict:
     total = final / init_cash - 1
     nbars = len(eq) - 1
     cagr = None
-    if nbars >= 60 and final > 0:
+    if nbars >= CAGR_MIN_BARS and final > 0:
         cagr = ((final / init_cash) ** (ann_days / nbars) - 1) * 100
     rets = eq.pct_change().dropna()
     sharpe = sortino = None
@@ -569,12 +578,12 @@ def _context(symbol, period, initial_cash, fees, slippage, refresh):
     cp = last_closed_pos(df, "1d", sym)
     df = df.iloc[: cp + 1] if cp >= 0 else df  # 排除尚未收盤的最後一根
     return {"cfg": cfg, "period": period, "res": res, "sym": sym, "mkt": mkt, "fees": fees, "slippage": slippage,
-            "df": df, "ann": 365 if mkt == "CRYPTO" else 252, "init": float(initial_cash), "name": get_name(sym)}
+            "df": df, "ann": CRYPTO_ANN_DAYS if mkt == "CRYPTO" else STOCK_ANN_DAYS, "init": float(initial_cash), "name": get_name(sym)}
 
 
 def _flags(seg: dict, bh: dict | None = None) -> dict:
     is_m, oos_m = seg["is"], seg["oos"]
-    low = (oos_m.get("total_trades") or 0) < 5
+    low = (oos_m.get("total_trades") or 0) < LOW_SAMPLE_TRADES
     decay = False
     if is_m.get("sharpe_ratio") is not None and is_m["sharpe_ratio"] > 0:
         decay = oos_m.get("sharpe_ratio") is None or oos_m["sharpe_ratio"] < is_m["sharpe_ratio"] / 2
@@ -585,13 +594,13 @@ def _flags(seg: dict, bh: dict | None = None) -> dict:
 def _evaluate(vbt, ctx: dict, strategy: str, p: dict, detail: bool, with_wf: bool = True) -> dict:
     df, ann, init, fees, slip = ctx["df"], ctx["ann"], ctx["init"], ctx["fees"], ctx["slippage"]
     n = len(df)
-    s = split_index(df.index, float(ctx["cfg"].get("split_ratio", 0.7)))
+    s = split_index(df.index, float(ctx["cfg"].get("split_ratio", DEFAULT_SPLIT_RATIO)))
     spec = STRATEGY_SPECS[strategy]
     base = {"strategy": strategy, "strategy_label": spec["label"], "group": spec["group"],
             "group_label": GROUPS[spec["group"]], "params": p, "split_date": _date_str(df.index[s]) if n > 1 else None}
 
     if strategy == "dca":
-        need = 60
+        need = DCA_MIN_BARS
         if n < need:
             return {**base, "ok": False, "insufficient": True,
                     "message": f"資料不足：僅有 {n} 根日 K，定期定額至少需要 {need} 根。", "need": need}
@@ -607,7 +616,7 @@ def _evaluate(vbt, ctx: dict, strategy: str, p: dict, detail: bool, with_wf: boo
         return out
 
     decide, lb = build_plan(strategy, df, p, ann)
-    need = 2 * lb
+    need = MIN_DATA_MULTIPLE * lb
     if n < need:
         return {**base, "ok": False, "insufficient": True, "need": need,
                 "message": f"資料不足：僅有 {n} 根日 K，此策略最長回看期 {lb} 根，至少需要 {need} 根（2 倍）才能回測，請拉長區間或調小參數。"}
@@ -627,7 +636,7 @@ def _evaluate(vbt, ctx: dict, strategy: str, p: dict, detail: bool, with_wf: boo
             bh_full_eq = eq
     wf = None
     if with_wf:
-        wins = wf_windows(df.index, **ctx["cfg"].get("walk_forward", {}))
+        wins = wf_windows(df.index, **{**DEFAULT_WALK_FORWARD, **ctx["cfg"].get("walk_forward", {})})
         if wins:
             rows = []
             for (tr, a, b) in wins:
@@ -777,14 +786,14 @@ def run_leaderboard(symbol: str, period: str | None = None, initial_cash: float 
     df = ctx["df"]
     bh = None
     if len(df) > 2:
-        s = split_index(df.index, float(ctx["cfg"].get("split_ratio", 0.7)))
+        s = split_index(df.index, float(ctx["cfg"].get("split_ratio", DEFAULT_SPLIT_RATIO)))
         bh = {key: buy_hold(vbt, df, a, b, ctx["init"], ctx["fees"], ctx["slippage"], ctx["ann"])[0]
               for key, (a, b) in {"full": (0, len(df)), "is": (0, s), "oos": (s, len(df))}.items()}
     return {
         "symbol": ctx["sym"], "name": ctx["name"], "market": ctx["mkt"], "period": ctx["period"],
         "initial_cash": ctx["init"], "fees": ctx["fees"], "slippage": ctx["slippage"],
         "bars_used": int(len(df)), "start_date": _date_str(df.index[0]), "end_date": _date_str(df.index[-1]),
-        "split_date": rows[0].get("split_date"), "split_ratio": float(ctx["cfg"].get("split_ratio", 0.7)),
+        "split_date": rows[0].get("split_date"), "split_ratio": float(ctx["cfg"].get("split_ratio", DEFAULT_SPLIT_RATIO)),
         "benchmark": bh, "rows": rows, "default_mode": "oos",
         "groups": [{"id": g, "label": l, "badge_metric": GROUP_BADGE_METRIC.get(g)} for g, l in GROUPS.items()],
         "note": "全部使用預設參數（不做參數最佳化）。指標以全序列計算，樣本外交易從切點之後才開始計。",

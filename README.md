@@ -88,6 +88,18 @@ python3 -m venv .venv
 - 標示：樣本外交易 < 5 筆 →「樣本不足」灰底、不能當第一名；樣本外 Sharpe 低於樣本內一半（樣本內 Sharpe > 0 時）→「樣本外衰退」；樣本外 CAGR 為負 → 不能當第一名。
 - 簡易 walk-forward：從資料結尾往回排 3 個連續的 6 個月測試期，每期前面需有 2 年訓練資料（第一版不做最佳化，訓練期只當暖機）；顯示每期績效與平均（需約 3.5 年資料，5y 區間可用）。
 
+## v0.4：策略說明面板
+
+![strategy-guide](preview-strategy-guide.png)
+
+- 回測頁左側「📖 策略說明」按鈕會打開右側的**推開式**面板（回測區變窄，圖表由 `ResizeObserver` 呼叫 `chart.resize()` 重設大小，不會被遮住）；按「✕ 收合」或再按一次按鈕即可收合，版面恢復原寬。
+- 面板內容（`GET /api/strategy-guide`，後端 `backend/strategy_guide.py`）：
+  - 13 張策略卡，依 A～E 分組，每張寫進場、出場、可調參數、適合、不適合、主要弱點與所屬目標（勝率／報酬／低回撤／風險調整／基準）。
+  - **可調參數表直接取自策略參數定義**（`STRATEGY_SPECS` 加上 `config/strategy_config.json` 的覆寫值），和參數面板、後端參數檢查是同一份資料；卡片內文的預設值也由同一份定義帶入。
+  - 名詞解釋：全期、樣本內（前 70%）、樣本外（後 30%）、滾動驗證（walk-forward）、CAGR、最大回撤、夏普值、Sortino、Calmar、勝率、持倉時間占比、XIRR、樣本不足、樣本外衰退、樣本外 CAGR 為負、各組第一名徽章、資料不足、價格沒有還原除權息。門檻數字直接讀 `backtest_service.py` 的常數與設定檔。
+  - 說明這一版沒有做參數最佳化或參數掃描，排行榜全部只用預設參數；樣本內目前只用來和樣本外對照，日後如果加入參數最佳化，也只能在樣本內挑參數。
+- 排行榜的策略名稱（或旁邊的 ⓘ）、策略下拉選單旁的 ⓘ，點了都會打開面板、捲動到該策略的卡片並高亮約 2.6 秒。點排行榜其他欄位仍是切換到單一回測詳情。
+
 ### 可拖曳窗格分隔條
 
 - 回測頁：排行榜、權益曲線、K 線買賣點、交易明細每個框下方都有分隔條，拖曳即調整高度（圖表由 `ResizeObserver` 呼叫 lightweight-charts `chart.resize()` 即時重設，不會變形）。
@@ -119,6 +131,7 @@ python3 -m venv .venv
 | `GET /api/resolve?q=2330` | 代號解析（台股自動補 `.TW` / `.TWO`） |
 | `GET /api/ohlcv?symbol=NVDA&tf=1D&refresh=false&live=false` | K 線 + 全部指標 + 警示 + `quality`（`live=true` 合併即時價並回 `live` 區塊） |
 | `GET /api/quotes?symbols=SPY,2330.TW&live=false` | 批次最新價 / 漲跌幅 / 警示標籤（`live=true` 為近即時價與來源） |
+| `GET /api/strategy-guide` | 策略說明面板內容（13 張策略卡 + 名詞解釋） |
 | `GET /api/strategies` | 回測策略清單（A～E 分組、預設參數與可調範圍） |
 | `POST /api/backtest` | 單一策略回測詳情，body 範例見下 |
 | `POST /api/leaderboard` | 排行榜：`{symbol, period?, initial_cash?, fees?, slippage?, monthly_amount?}`，回每套策略的 `segments.full/is/oos`、`benchmark`、`flags`、`badges`、`walk_forward` |
@@ -147,11 +160,11 @@ curl -s -X POST http://127.0.0.1:8765/api/backtest -H 'content-type: application
 ## 專案結構
 
 ```
-backend/   main.py（FastAPI）、data_service.py、realtime_service.py、watchlist_service.py、indicators.py、backtest_service.py、models.py、config.py
+backend/   main.py（FastAPI）、data_service.py、realtime_service.py、watchlist_service.py、indicators.py、backtest_service.py、strategy_guide.py（策略說明）、models.py、config.py
 frontend/  index.html、styles.css、app.js、drawings.js（畫圖工具）、splitter.js（可拖曳窗格分隔條）、vendor/（lightweight-charts 備援，Apache-2.0）
 config/    watchlist.default.json（預設，不可變）、watchlist.json（使用者清單）、strategy_config.json
-tests/     test_data_quality.py、test_indicators.py、test_api.py、test_watchlist.py、test_realtime.py、test_strategies.py（皆不連網）
-scripts/   e2e_headless.py（headless Chrome 端對端驗證 + preview.png / preview-leaderboard.png 截圖，需本機 Chrome 與網路）
+tests/     test_data_quality.py、test_indicators.py、test_api.py、test_watchlist.py、test_realtime.py、test_strategies.py、test_strategy_guide.py（皆不連網）
+scripts/   e2e_headless.py（headless Chrome 端對端驗證 + preview.png / preview-leaderboard.png / preview-strategy-guide.png 截圖，需本機 Chrome 與網路）
 ```
 
 ## 注意事項

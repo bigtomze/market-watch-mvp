@@ -749,7 +749,13 @@
     dca.concat(rest).forEach(function (r) {
       var tr = el('tr', 'lb-row'); tr.dataset.strategy = r.strategy;
       tr.appendChild(el('td', 'g g-' + r.group, r.group));
-      var name = el('td', 'lb-name'); name.appendChild(el('span', null, r.strategy_label));
+      var name = el('td', 'lb-name'); var nm = el('span', 'lb-guide-name', r.strategy_label);
+      nm.title = '點策略名稱：打開策略說明並跳到這張卡';
+      nm.addEventListener('click', function (ev) { ev.stopPropagation(); openGuideFor(r.strategy); });
+      name.appendChild(nm);
+      var gi = el('button', 'lb-guide', 'ⓘ'); gi.type = 'button'; gi.title = '策略說明';
+      gi.addEventListener('click', function (ev) { ev.stopPropagation(); openGuideFor(r.strategy); });
+      name.appendChild(gi);
       if (r.badges && r.badges[mode]) { var b = el('span', 'lb-badge', '🏅 ' + r.group + ' 組第一'); b.title = r.group + ' 組第一名（依' + GROUP_BADGE_LABEL[r.group] + '）'; name.appendChild(b); tr.classList.add('has-badge'); }
       tr.appendChild(name);
       if (!r.ok) {
@@ -790,6 +796,77 @@
     return runBacktest().then(function () {
       var m = $('#bt-msg'); if (m && m.scrollIntoView) m.scrollIntoView({ block: 'start', behavior: 'auto' });
     });
+  }
+
+
+  /* ---------- 策略說明面板 ---------- */
+  var GUIDE = { data: null, loading: null, hlTimer: null };
+  function guideLoad() {
+    if (GUIDE.data) return Promise.resolve(GUIDE.data);
+    if (!GUIDE.loading) GUIDE.loading = api('/api/strategy-guide').then(function (g) { GUIDE.data = g; renderGuide(g); return g; })
+      .catch(function (e) { GUIDE.loading = null; $('#guide-body').textContent = '無法載入策略說明：' + e.message; throw e; });
+    return GUIDE.loading;
+  }
+  function guideRow(dl, k, v) { dl.appendChild(el('dt', null, k)); var dd = el('dd'); if (typeof v === 'string') dd.textContent = v; else dd.appendChild(v); dl.appendChild(dd); }
+  function renderGuide(g) {
+    var body = $('#guide-body'); body.textContent = '';
+    var common = el('div', 'guide-common');
+    g.common.forEach(function (t) { common.appendChild(el('div', null, '・' + t)); });
+    body.appendChild(common);
+    var toc = el('div', 'guide-toc');
+    g.groups.forEach(function (grp) { grp.cards.forEach(function (c) {
+      var b = el('button', null, c.group + '｜' + c.label); b.type = 'button';
+      b.addEventListener('click', function () { scrollToCard(c.key); }); toc.appendChild(b);
+    }); });
+    body.appendChild(toc);
+    var cardsWrap = el('div'); cardsWrap.id = 'guide-cards'; body.appendChild(cardsWrap);
+    g.groups.forEach(function (grp) {
+      var h = el('div', 'guide-group g-' + grp.id, grp.id + '｜' + grp.label);
+      h.appendChild(el('span', 'guide-goal', '目標：' + grp.goal));
+      cardsWrap.appendChild(h);
+      grp.cards.forEach(function (c) {
+        var card = el('div', 'guide-card'); card.id = 'guide-card-' + c.key; card.dataset.strategy = c.key;
+        var t = el('h4'); t.appendChild(el('span', 'g g-' + c.group, c.group)); t.appendChild(el('span', null, c.label)); card.appendChild(t);
+        var dl = el('dl');
+        guideRow(dl, '進場', c.entry);
+        guideRow(dl, '出場', c.exit);
+        var ul = el('ul'); c.params.forEach(function (p) { ul.appendChild(el('li', null, p.text)); });
+        guideRow(dl, '可調參數', ul);
+        guideRow(dl, '適合', c.fit);
+        guideRow(dl, '不適合', c.unfit);
+        guideRow(dl, '主要弱點', c.weakness);
+        guideRow(dl, '所屬目標', c.goal + '（' + c.group + ' 組：' + c.group_label + '）');
+        card.appendChild(dl);
+        cardsWrap.appendChild(card);
+      });
+    });
+    var gh = el('div', 'guide-group', '名詞解釋'); gh.id = 'guide-glossary'; body.appendChild(gh);
+    var gl = el('dl', 'guide-glossary');
+    g.glossary.forEach(function (x) { gl.appendChild(el('dt', null, x.term)); gl.appendChild(el('dd', null, x.text)); });
+    body.appendChild(gl);
+    if (g.disclaimer) body.appendChild(el('p', 'hint', g.disclaimer));
+  }
+  function guideOpen(open) {
+    var p = $('#guide-panel');
+    p.hidden = !open;
+    $('#guide-toggle').setAttribute('aria-expanded', open ? 'true' : 'false');
+    // 推開式：回測區變窄後，圖表由 ResizeObserver 呼叫 chart.resize() 重設大小
+    requestAnimationFrame(function () {
+      if (BT.equity) { [['bt-equity', BT.equity], ['bt-price', BT.price]].forEach(function (x) { var b = $('#' + x[0]); if (b.clientWidth > 0) x[1].resize(b.clientWidth, b.clientHeight); }); }
+    });
+    return guideLoad();
+  }
+  function scrollToCard(key) {
+    var card = document.getElementById('guide-card-' + key); if (!card) return false;
+    var body = $('#guide-body');
+    body.scrollTop += card.getBoundingClientRect().top - body.getBoundingClientRect().top - 8;
+    $$('.guide-card.hl').forEach(function (c) { c.classList.remove('hl'); });
+    card.classList.add('hl');
+    clearTimeout(GUIDE.hlTimer); GUIDE.hlTimer = setTimeout(function () { card.classList.remove('hl'); }, 2600);
+    return true;
+  }
+  function openGuideFor(key) {
+    return guideOpen(true).then(function () { if (key) requestAnimationFrame(function () { scrollToCard(key); }); }).catch(function () {});
   }
 
   /* ---------- 事件與啟動 ---------- */
@@ -844,6 +921,11 @@
       });
     });
     $('#bt-strategy').addEventListener('change', function () { renderParams(this.value); });
+    $('#guide-toggle').addEventListener('click', function () { guideOpen($('#guide-panel').hidden); });
+    $('#guide-close').addEventListener('click', function () { guideOpen(false); });
+    $('#bt-guide-info').addEventListener('click', function () { openGuideFor($('#bt-strategy').value); });
+    $('#guide-to-cards').addEventListener('click', function () { $('#guide-body').scrollTop = 0; });
+    $('#guide-to-glossary').addEventListener('click', function () { var g = $('#guide-glossary'), b = $('#guide-body'); if (g) b.scrollTop += g.getBoundingClientRect().top - b.getBoundingClientRect().top - 8; });
     $('#lb-run').addEventListener('click', runLeaderboard);
     $$('#lb-mode button').forEach(function (b) { b.addEventListener('click', function () { state.lbMode = b.dataset.mode; renderLeaderboard(); }); });
     $('#bt-fees').addEventListener('input', function () { state.btFeesDirty = true; });
@@ -890,7 +972,7 @@
       loadAllQuotes();
       if (qs.get('view') === 'backtest') { var b = $('.main-tabs .tab[data-view="backtest"]'); b.click(); }
       window.__appReady = ld;
-      window.__mw = { state: state, draw: DRAW, charts: C, series: S, liveTick: liveTick, split: SPLIT, bt: BT, runLeaderboard: runLeaderboard, openDetail: openDetail };
+      window.__mw = { guide: GUIDE, state: state, draw: DRAW, charts: C, series: S, liveTick: liveTick, split: SPLIT, bt: BT, runLeaderboard: runLeaderboard, openDetail: openDetail };
     }).catch(function (e) { document.body.insertAdjacentHTML('afterbegin', '<p style="padding:20px;color:#ef5350">初始化失敗：' + e.message + '</p>'); });
   }
   init();
